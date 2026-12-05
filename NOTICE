@@ -1,0 +1,27 @@
+geodesia
+Copyright 2026 Justin Erlick
+
+Licensed under either of the Apache License, Version 2.0, or the MIT
+license, at your option.
+
+The algorithms are written from their published descriptions.
+
+The conversion and projection formulas, their worked examples, and the
+Helmert transformation formulas follow:
+
+  IOGP (2026). Coordinate Conversions and Transformations including
+  Formulas. Geomatics Guidance Note 7, part 2, IOGP Report 373-07-2,
+  July 2026 edition.
+
+The Transverse Mercator is Krüger's series to fourth order in the third
+flattening, as that note states it from the Finnish JHS 154
+specification:
+
+  Krüger, L. (1912). Konforme Abbildung des Erdellipsoids in der Ebene.
+  Veröffentlichung des Königlich Preussischen Geodätischen Institutes,
+  Neue Folge 52, Potsdam.
+
+The geocentric to geodetic conversion is the closed form of:
+
+  Vermeille, H. (2011). An analytical method to transform geocentric
+  into geodetic coordinates. Journal of Geodesy 85(2), 105-117.

@@ -1,0 +1,57 @@
+# crates/geodesia/clippy.toml
+#
+# The determinism lint (D56). The standard library's transcendental methods
+# dispatch to the platform's libm and round the final bits differently from
+# platform to platform; the engine's results must not. Every transcendental
+# call goes through the facade in src/math.rs, which carries the one scoped
+# allow. The exact operations (sqrt, copysign, abs, max, min, clamp,
+# rem_euclid) are refused as std/core methods and routed through
+# src/math/exact.rs, which supplies them in no_std form
+# (D65, D66). powi and mul_add are refused
+# because their evaluation (multiplication order, fused rounding) is a
+# per-site accuracy decision the engine has not taken anywhere; a site that
+# wants one goes through a recorded decision first.
+
+disallowed-methods = [
+    { path = "f64::sin", reason = "call crate::math::sin; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::cos", reason = "call crate::math::cos; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::sin_cos", reason = "call crate::math::sin_cos; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::tan", reason = "call crate::math::tan; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::asin", reason = "no facade function; the kernels evaluate arcsine-free forms, and a new arcsine site is an evaluation-form decision (D56)" },
+    { path = "f64::acos", reason = "no facade function; the kernels evaluate arccosine-free forms, and a new arccosine site is an evaluation-form decision (D56)" },
+    { path = "f64::atan", reason = "call crate::math::atan; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::atan2", reason = "call crate::math::atan2; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::sinh", reason = "call crate::math::sinh; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::cosh", reason = "call crate::math::cosh; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::tanh", reason = "call crate::math::tanh; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::asinh", reason = "call crate::math::asinh; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::acosh", reason = "no facade function; the engine has no call site for acosh (D56)" },
+    { path = "f64::atanh", reason = "call crate::math::atanh; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::exp", reason = "call crate::math::exp; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::exp_m1", reason = "no facade function; the engine has no call site for exp_m1 (D56)" },
+    { path = "f64::exp2", reason = "no facade function; the engine has no call site for exp2 (D56)" },
+    { path = "f64::ln", reason = "no facade function; the engine has no ln call site (D56)" },
+    { path = "f64::ln_1p", reason = "no facade function; the engine has no call site for ln_1p (D56)" },
+    { path = "f64::log", reason = "no facade function; the engine has no call site for log (D56)" },
+    { path = "f64::log2", reason = "no facade function; the engine has no call site for log2 (D56)" },
+    { path = "f64::log10", reason = "no facade function; the engine has no call site for log10 (D56)" },
+    { path = "f64::hypot", reason = "call crate::math::hypot; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::cbrt", reason = "call crate::math::cbrt; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::powf", reason = "no facade function; the engine computes no general power (D62), and a new site would be a decision" },
+    { path = "f64::powi", reason = "a powi site is a per-site evaluation-order decision the engine has not taken; write the multiplications out or record a decision (D56)" },
+    { path = "f64::mul_add", reason = "fused rounding is a per-site accuracy decision the engine has not taken; record a decision before using it (D56)" },
+    { path = "f64::abs", reason = "call crate::math::exact::fabs, the same bits from the engine's one source of exact operations (D66)" },
+    { path = "f64::clamp", reason = "call crate::math::exact::clamp; it never panics and orders signed zeros (D66)" },
+    { path = "f64::sqrt", reason = "call crate::math::exact::sqrt; core does not provide sqrt on f64, and the engine takes it from its math library, correctly rounded (D65)" },
+    { path = "f64::round", reason = "no exact-operations function; the engine has no round call site, and a new one is a decision (D66)" },
+    { path = "f64::rem_euclid", reason = "call crate::math::exact::rem_euclid; core does not provide rem_euclid on f64 (D65)" },
+    { path = "f64::copysign", reason = "call crate::math::exact::copysign; routed through the exact-operations submodule (D65)" },
+    { path = "f64::max", reason = "call crate::math::exact::fmax; routed through the exact-operations submodule (D65)" },
+    { path = "f64::min", reason = "call crate::math::exact::fmin; routed through the exact-operations submodule (D65)" },
+    { path = "f64::floor", reason = "no exact-operations function; the engine has no floor call site, and a new one is a decision (D65)" },
+    { path = "f64::ceil", reason = "no exact-operations function; the engine has no ceil call site, and a new one is a decision (D65)" },
+    { path = "f64::trunc", reason = "no exact-operations function; the engine has no trunc call site, and a new one is a decision (D65)" },
+    { path = "f64::fract", reason = "no exact-operations function; the engine has no fract call site, and a new one is a decision (D65)" },
+    { path = "f64::round_ties_even", reason = "no exact-operations function; no engine call site wants the ties-to-even rule, and a new one is a decision (D65)" },
+    { path = "f64::div_euclid", reason = "no exact-operations function; the engine has no div_euclid call site, and a new one is a decision (D65)" },
+]
