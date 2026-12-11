@@ -290,12 +290,19 @@ const fn check_range(
 pub enum Extent {
     /// A geographic bounding box.
     BoundingBox(GeographicBbox),
+    /// Several geographic bounding boxes, one per registry usage, in
+    /// registry order (D85). A point is inside when any box contains
+    /// it, so a point outside every box is definitely outside (D6). A
+    /// single usage stays [`Extent::BoundingBox`]; this variant is meant
+    /// to hold at least two boxes, and an empty list contains nothing.
+    Boxes(alloc::vec::Vec<GeographicBbox>),
 }
 
 impl Extent {
     /// Tests a point (degrees) against the extent. Semantics and errors
     /// are those of [`GeographicBbox::contains`] for the bounding-box
-    /// kind.
+    /// kind; the multi-box kind is inside when any box contains the
+    /// point.
     ///
     /// # Errors
     ///
@@ -308,6 +315,17 @@ impl Extent {
     ) -> Result<Containment, ConstructionError> {
         match self {
             Extent::BoundingBox(bbox) => bbox.contains(longitude_deg, latitude_deg),
+            Extent::Boxes(boxes) => {
+                for bbox in boxes {
+                    if matches!(
+                        bbox.contains(longitude_deg, latitude_deg)?,
+                        Containment::WithinBoundingBox
+                    ) {
+                        return Ok(Containment::WithinBoundingBox);
+                    }
+                }
+                Ok(Containment::Outside)
+            }
         }
     }
 }

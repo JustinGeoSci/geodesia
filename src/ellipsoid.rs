@@ -203,20 +203,6 @@ impl Ellipsoid {
         })
     }
 
-    /// The compile-time twin of [`Ellipsoid::sphere`]; see
-    /// [`Ellipsoid::from_inverse_flattening_static`].
-    pub(crate) const fn sphere_static(id: ObjectId, radius_m: f64) -> Self {
-        assert!(
-            validate_semi_major(radius_m).is_ok(),
-            "invalid core catalog entry: Ellipsoid"
-        );
-        Self {
-            id,
-            semi_major_m: radius_m,
-            flattening: 0.0,
-        }
-    }
-
     /// The ellipsoid's identity.
     #[must_use]
     pub const fn id(&self) -> &ObjectId {

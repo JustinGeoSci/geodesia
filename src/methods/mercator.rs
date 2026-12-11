@@ -215,7 +215,7 @@ fn refuse_at_or_beyond_pole(latitude_deg: f64) -> Result<(), KernelRefusal> {
 /// afterward reproduces the signed evaluation's bits; on the colatitude
 /// branch the magnitude path is the definition. `copysign` rather than
 /// a multiplication, so a zero latitude keeps an exactly zero psi.
-fn isometric_psi(lat_deg: f64, e: f64) -> f64 {
+pub(crate) fn isometric_psi(lat_deg: f64, e: f64) -> f64 {
     let magnitude = crate::math::exact::fabs(lat_deg);
     let psi = if magnitude >= 45.0 {
         let d = (90.0 - magnitude).to_radians();
@@ -242,16 +242,13 @@ pub(crate) fn apply_variant_a(
         ProjectionDirection::GeographicToProjected => {
             let (lon_deg, lat_deg) = (p[0], p[1]);
             refuse_at_or_beyond_pole(lat_deg)?;
-            // The note's logarithm, evaluated through the shared
-            // isometric latitude (D62, P8). psi = asinh(tan lat)
-            // - e atanh(e sin lat) is the same function as
+            // The note's logarithm, evaluated through the shared isometric latitude.
+            // psi = asinh(tan lat) - e atanh(e sin lat) is the same function as
             // ln{tan(pi/4 + lat/2) [(1 - e sin lat)/(1 + e sin lat)]^(e/2)},
-            // by the two identities proven in the module header
-            // (# The psi evaluation form); the worked example and the
-            // whole-domain sweep against the exact inverse hold under
-            // this form. From 45 degrees poleward the
-            // evaluation runs through the exact colatitude; proofs and
-            // bounds at `isometric_psi`.
+            // by the two identities proven in the module header (# The psi evaluation
+            // form); the worked example and the whole-domain sweep against the exact
+            // inverse hold under this form. From 45 degrees poleward the evaluation
+            // runs through the exact colatitude; proofs and bounds at `isometric_psi`.
             let psi = isometric_psi(lat_deg, e);
             let easting =
                 params.false_easting_m() + a_ko * wrap_degrees(lon_deg - lon_origin).to_radians();

@@ -126,6 +126,37 @@ pub(crate) fn exp(x: f64) -> f64 {
     ef::exp(x)
 }
 
+/// The natural logarithm, correctly rounded (the library's proven `log`,
+/// not an `empirical` function). The Lambert Conic Conformal reverse with
+/// an apex origin is its caller (D74).
+#[inline]
+pub(crate) fn ln(x: f64) -> f64 {
+    ef::log(x)
+}
+
+/// e^x - 1, correctly rounded, with full relative precision near zero
+/// (the library's proven `expm1`, not an `empirical` function). The
+/// Lambert Conic Conformal forward northing is its caller (D87): the
+/// radius difference equals the reference radius times `expm1` of the
+/// scaled isometric-latitude difference, so its error scales with the
+/// grid distance itself rather than with the radii, which are of size
+/// about the semi-major axis over the cone constant.
+#[inline]
+pub(crate) fn expm1(x: f64) -> f64 {
+    ef::expm1(x)
+}
+
+/// log(1 + x), correctly rounded, with full relative precision near zero
+/// (the library's proven `log1p`, not an `empirical` function). The
+/// Lambert Conic Conformal cone constant and reverse are its callers.
+/// Each evaluates the logarithm of a ratio near 1 through the ratio's
+/// exactly computed excess over 1, so the logarithm's error is the rounding
+/// of that excess, not the cancellation of two logarithms.
+#[inline]
+pub(crate) fn log1p(x: f64) -> f64 {
+    ef::log1p(x)
+}
+
 /// The hypotenuse sqrt(x^2 + y^2), without intermediate overflow or
 /// underflow. An infinite component gives +infinity even beside NaN.
 #[inline]

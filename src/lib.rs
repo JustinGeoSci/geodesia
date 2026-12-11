@@ -57,7 +57,7 @@
 //! ensemble-ambiguous CRS pair into a structured, printable report. The
 //! engine never silently picks an ensemble member.
 //!
-//! # Results are identical on every platform
+//! # Results are identical across platforms
 //!
 //! Every elementary function and every exact operation comes from one
 //! correctly rounded math library. A correctly rounded result is unique,
@@ -118,7 +118,10 @@ pub use accuracy::{
 };
 pub use authority::{Authority, Code, ObjectId, TextCode};
 pub use axis::{Axis, AxisDirection, CartesianCs, EllipsoidalCs};
-pub use catalog::CatalogData;
+pub use catalog::{
+    Catalog, CatalogData, CatalogIdentity, Catalogs, Completeness, Entry, LookupError,
+    RecordCatalog, RecordError, RecordKind, Status,
+};
 pub use crs::{
     ConversionParameter, ConversionRecord, Crs, CrsBuilder, CrsDefinition, GeographicBase,
 };
@@ -130,7 +133,7 @@ pub use error::{AmbiguityReport, ConstructionError, describe_datum_ambiguity};
 pub use extent::{Containment, Extent, GeographicBbox};
 pub use method::{
     AxisOrderConfig, FramePairMismatchDetail, GeocentricDirection, GeocentricParams,
-    GeocentricTranslationsParams, HelmertSevenParams, MercatorAParams, Method,
+    GeocentricTranslationsParams, HelmertSevenParams, LambertConicParams, MercatorAParams, Method,
     PipelineConstructionError, PipelineEnd, ProjectionDirection, Step, TransverseMercatorParams,
     UnitConversionParams, WebMercatorParams,
 };
@@ -145,4 +148,4 @@ pub use provenance::{
     CatalogVersion, EndpointSummary, Explanation, FallbackRecord, PipelineProvenance,
     StepExplanation,
 };
-pub use unit::{Unit, UnitDef, UnitKind};
+pub use unit::{Packing, SexagesimalError, Unit, UnitDef, UnitKind, decode_sexagesimal};

@@ -39,6 +39,7 @@ use core::fmt;
 
 use crate::accuracy::{ComposedAccuracy, EnsembleSpread};
 use crate::axis::{Axis, AxisDirection};
+use crate::catalog::entry::Status;
 use crate::crs::{Crs, CrsDefinition};
 use crate::error::describe_datum_ambiguity;
 use crate::extent::{Containment, Extent};
@@ -48,8 +49,8 @@ use crate::outcome::{
 };
 use crate::point::CoordKind;
 use crate::provenance::{
-    ComposedExtentState, EndpointSummary, Explanation, FallbackRecord, PipelineProvenance,
-    StepExplanation,
+    CatalogVersion, ComposedExtentState, DeprecationNote, EndpointSummary, Explanation,
+    FallbackRecord, PipelineProvenance, StepExplanation,
 };
 use crate::unit::UnitKind;
 
@@ -255,6 +256,7 @@ pub struct PipelineBuilder {
     source: Crs,
     target: Crs,
     steps: Vec<Step>,
+    strict: bool,
 }
 
 impl Pipeline {
@@ -265,6 +267,7 @@ impl Pipeline {
             source: source.clone(),
             target: target.clone(),
             steps: Vec::new(),
+            strict: false,
         }
     }
 
@@ -487,20 +490,70 @@ impl Pipeline {
                 )
             })
             .collect();
+        // One deprecation note per deprecated component, in the fixed
+        // order: source CRS, target CRS, then each step.
+        let mut deprecations = Vec::new();
+        push_deprecation(
+            &mut deprecations,
+            self.source.id(),
+            self.source.record_name(),
+            self.source.status(),
+        );
+        push_deprecation(
+            &mut deprecations,
+            self.target.id(),
+            self.target.record_name(),
+            self.target.status(),
+        );
+        for step in &self.steps {
+            push_deprecation(
+                &mut deprecations,
+                &step.component_id(),
+                step.record_name(),
+                step.status(),
+            );
+        }
+        // The catalog version line is filled when any component came from
+        // a loaded catalog; a core-only pipeline keeps its existing line
+        // (the core catalog versions with the crate itself).
+        let catalog_version = self
+            .source
+            .catalog
+            .into_iter()
+            .chain(self.steps.iter().filter_map(|step| step.catalog))
+            .chain(self.target.catalog)
+            .next()
+            .map(CatalogVersion::from_identity);
         Explanation::new(
             endpoint_summary(&self.source),
             endpoint_summary(&self.target),
             self.provenance,
             steps,
+            deprecations,
             self.accuracy.clone(),
             self.extent_state.clone(),
             datum_notes,
             frame_notes,
-            // The core catalog versions with the crate itself, so no
-            // catalog version is recorded.
-            None,
+            catalog_version,
             FallbackRecord::None,
         )
+    }
+}
+
+/// Appends a deprecation note when the component's status is a
+/// deprecation.
+fn push_deprecation(
+    notes: &mut Vec<DeprecationNote>,
+    id: &crate::authority::ObjectId,
+    name: Option<&'static str>,
+    status: Status,
+) {
+    if let Status::Deprecated { successors, .. } = status {
+        notes.push(DeprecationNote {
+            id: id.clone(),
+            name,
+            successors,
+        });
     }
 }
 
@@ -509,6 +562,16 @@ impl PipelineBuilder {
     #[must_use]
     pub fn step(mut self, step: Step) -> Self {
         self.steps.push(step);
+        self
+    }
+
+    /// The strict construction posture: `build` refuses a pipeline with a
+    /// deprecated component (the source CRS, the target CRS, or any step),
+    /// so strict work never builds on a record the registry has retired.
+    /// Distinct from [`TransformOptions::strict`], the transform-time posture.
+    #[must_use]
+    pub fn strict(mut self) -> Self {
+        self.strict = true;
         self
     }
 
@@ -524,6 +587,25 @@ impl PipelineBuilder {
     /// - [`PipelineConstructionError::EndpointMismatch`] where the outer
     ///   interfaces disagree with the source or target CRS.
     pub fn build(self) -> Result<Pipeline, PipelineConstructionError> {
+        // The strict construction refusal (D77), in the deprecation
+        // lines' order: source, target, then each step.
+        if self.strict {
+            if self.source.status().is_deprecated() {
+                return Err(PipelineConstructionError::DeprecatedComponent {
+                    component: self.source.id().clone(),
+                });
+            }
+            if self.target.status().is_deprecated() {
+                return Err(PipelineConstructionError::DeprecatedComponent {
+                    component: self.target.id().clone(),
+                });
+            }
+            if let Some(step) = self.steps.iter().find(|step| step.status().is_deprecated()) {
+                return Err(PipelineConstructionError::DeprecatedComponent {
+                    component: step.component_id(),
+                });
+            }
+        }
         let Some(first) = self.steps.first() else {
             return Err(PipelineConstructionError::EmptyPipeline);
         };
@@ -702,9 +784,22 @@ fn compose_extents(steps: &[Step]) -> ComposedExtentState {
     let Some((first, rest)) = extents.split_first() else {
         return ComposedExtentState::NoneStated;
     };
-    let Extent::BoundingBox(mut bbox) = (*first).clone();
+    // One extent composes with nothing, so it is the composed extent as
+    // stated, a multi-box extent included (D85).
+    if rest.is_empty() {
+        return ComposedExtentState::Single((*first).clone());
+    }
+    // The pairwise intersection below is a single-box computation; a
+    // multi-box extent makes the intersection more than one box, like an
+    // antimeridian-crossing box, and each step's extent still applies per
+    // point.
+    let Extent::BoundingBox(mut bbox) = (*first).clone() else {
+        return ComposedExtentState::NotSingleBox;
+    };
     for extent in rest {
-        let Extent::BoundingBox(other) = extent;
+        let Extent::BoundingBox(other) = extent else {
+            return ComposedExtentState::NotSingleBox;
+        };
         if bbox.crosses_antimeridian() || other.crosses_antimeridian() {
             return ComposedExtentState::NotSingleBox;
         }

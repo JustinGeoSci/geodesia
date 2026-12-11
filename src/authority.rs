@@ -228,7 +228,10 @@ impl fmt::Display for ObjectId {
 /// rule runs over bytes rather than `chars`. Every byte of a non-ASCII
 /// character fails the ASCII test exactly as its `char` does, so the
 /// accepted set is unchanged.
-const fn validate_token(field: &'static str, text: &str) -> Result<(), ConstructionError> {
+pub(crate) const fn validate_token(
+    field: &'static str,
+    text: &str,
+) -> Result<(), ConstructionError> {
     let bytes = text.as_bytes();
     if bytes.is_empty() {
         return Err(ConstructionError::InvalidText {

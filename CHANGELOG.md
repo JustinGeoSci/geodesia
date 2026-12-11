@@ -4,6 +4,44 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-10
+
+Catalogs and Lambert Conic Conformal. Every result 0.1.0 computes is
+unchanged, bit for bit.
+
+### Changed (breaking)
+
+- `AccuracySource` gains the `Catalog` variant, which attributes a stated
+  accuracy to the catalog that supplied it, and is now `#[non_exhaustive]`.
+  Migration: add a wildcard arm to any exhaustive `match`.
+- `CrsBuilder::extent` is no longer a `const fn`. Migration: call it at run
+  time.
+- The core catalog no longer holds EPSG:7059 (the Popular Visualisation
+  Sphere), and `catalog::core::popular_visualisation_sphere()` is removed.
+  Migration: look EPSG:7059 up in `geodesia-epsg`, where it is reported as
+  deprecated.
+
+### Added
+
+- The catalog schema: plain-data record types, `const fn` validators that
+  share the constructors' rules, and a loader that builds validated objects
+  from records and returns a typed error rather than panicking.
+- The `Catalog` trait, implemented by the core catalog and by
+  `RecordCatalog`, with `Entry`, `Status`, `LookupError`, `CatalogIdentity`,
+  and the combined view `Catalogs`, which names the catalog that answered.
+- Status in every `Crs` and `Step` a catalog builds: a deprecated component
+  is named in the explanation with its successor, and
+  `PipelineBuilder::strict` refuses it.
+- The reversibility refusal: an operation whose method the authority marks
+  not reversible is never inverted.
+- `decode_sexagesimal` for packed sexagesimal values, decoded from their
+  decimal digits.
+- Time units, multi-box extents (`Extent::Boxes`), and
+  `ParameterValue::Reference`.
+- Lambert Conic Conformal (2SP), EPSG:9802, and (1SP), EPSG:9801, with the
+  `EqualStandardParallels` refusal for a two-parallel definition whose
+  parallels are equal.
+
 ## [0.1.0] - 2026-12-05
 
 The initial release: coordinate reference systems, coordinate operations, and
@@ -25,4 +63,5 @@ its agreement with authoritative test data are stated in the repository's
 each difference is listed in the repository's `DIVERGENCES.md`, with which answer 
 is correct and why.
 
+[0.2.0]: https://github.com/JustinGeoSci/geodesia/releases/tag/v0.2.0
 [0.1.0]: https://github.com/JustinGeoSci/geodesia/releases/tag/v0.1.0

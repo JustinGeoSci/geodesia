@@ -84,14 +84,14 @@ use super::KernelRefusal;
 /// Degrees per radian, from the exact definition of the degree.
 const DEGREES_PER_RADIAN: f64 = 180.0 / core::f64::consts::PI;
 
-/// The stated reason for a latitude beyond the poles (D62). It is the
+/// The stated reason for a latitude beyond the poles. It is the
 /// same inclusive boundary the Transverse Mercator states, with the
 /// reason a conversion can give (the poles themselves convert; a value
 /// beyond them is not a latitude at all).
 pub(crate) const LATITUDE_DETAIL: &str = "latitudes must lie between -90 and 90 degrees inclusive; beyond them the value is not a \
      latitude";
 
-/// The stated reason for the magnitude refusal (D62).
+/// The stated reason for the magnitude refusal.
 pub(crate) const MAGNITUDE_DETAIL: &str = "the coordinate magnitude exceeds the bound within which every intermediate of the \
      closed-form inverse is proven finite (2^168 times the semi-major axis, capped at 2^511 \
      meters)";
@@ -137,9 +137,9 @@ pub(crate) const MAGNITUDE_DETAIL: &str = "the coordinate magnitude exceeds the 
 /// Every step above is a monotone bound on an IEEE operation, so no
 /// intermediate reaches infinity and no difference of infinities can
 /// produce NaN; the executor's finiteness invariant remains behind this
-/// argument as the backstop, not the substitute (D62). The method's
-/// accuracy at M itself is asserted by the tests (round trip and
-/// high-precision reference agreement at the edge).
+/// argument as the backstop, not the substitute. The method's accuracy
+/// at M itself is asserted by the tests (round trip and high-precision
+/// reference agreement at the edge).
 #[inline]
 fn magnitude_bound_m(semi_major_m: f64) -> f64 {
     // 2^168 and 2^511, exact.
@@ -167,7 +167,7 @@ pub(crate) fn inverted(params: &GeocentricParams) -> GeocentricParams {
 
 /// Geographic (lon deg, lat deg, h m) to geocentric (X, Y, Z m).
 ///
-/// # The angles are validated and wrapped before any arithmetic (D62)
+/// # The angles are validated and wrapped before any arithmetic
 ///
 /// A value beyond the poles is not a latitude and refuses with the
 /// typed domain error, as the projection kernels refuse it. The
@@ -203,8 +203,8 @@ fn forward(params: &GeocentricParams, point: [f64; 3]) -> Result<[f64; 3], Kerne
     ])
 }
 
-/// The longitude convention (D62) is the identity on (-180, 180] and
-/// the shared wrap outside it, so in-range longitudes keep every bit.
+/// The longitude convention is the identity on (-180, 180] and the shared
+/// wrap outside it, so in-range longitudes keep every bit.
 #[inline]
 fn wrap_into_range(lon_deg: f64) -> f64 {
     if lon_deg > 180.0 || lon_deg <= -180.0 {
@@ -224,9 +224,9 @@ fn inverse(params: &GeocentricParams, point: [f64; 3]) -> Result<[f64; 3], Kerne
     let e2 = params.eccentricity_squared();
     let e4 = e2 * e2;
     let [x, y, z] = point;
-    // The magnitude domain, decided on the input before any arithmetic
-    // (D62; the exact-input principle). The bound and its finiteness
-    // argument live at `magnitude_bound_m`. The check is pinned at the
+    // The magnitude domain, decided on the input before any arithmetic;
+    // the exact-input principle). The bound and its finiteness argument
+    // live at `magnitude_bound_m`. The check is pinned at the
     // representable edge, so the bound computes and the next
     // representable magnitude refuses. The executor's finiteness
     // invariant stays the backstop behind this proof, never the
@@ -284,7 +284,7 @@ fn inverse(params: &GeocentricParams, point: [f64; 3]) -> Result<[f64; 3], Kerne
 }
 
 // ===========================================================================
-// In-range byte identity of the wrap (D62)
+// In-range byte identity of the wrap
 // ===========================================================================
 
 #[cfg(test)]
@@ -293,7 +293,7 @@ mod tests {
 
     /// The convention is the identity, bit for bit, on (-180, 180]. An
     /// in-range longitude reaches the kernel's arithmetic unchanged, so
-    /// the convention leaves every in-range result unchanged (D62).
+    /// the convention leaves every in-range result unchanged.
     #[test]
     fn geocentric_longitude_wrap_is_the_identity_in_range() {
         let mut lon = -179.95_f64;

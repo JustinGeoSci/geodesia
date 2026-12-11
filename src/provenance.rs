@@ -74,20 +74,68 @@ impl fmt::Display for FallbackRecord {
 // Catalog version
 // ===========================================================================
 
-/// The version of a loaded registry catalog. Never constructed by this
-/// crate, because the core catalog versions with the crate itself, so the
-/// slot that holds this type is `None` and says so rather than inventing a
-/// version.
+/// The version of a loaded registry catalog. The slot that holds this
+/// type is filled when any pipeline component came from a loaded catalog
+/// (D72); for a core-only pipeline it stays `None` and says that the
+/// core catalog versions with the crate rather than inventing a version.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CatalogVersion {
     version: Box<str>,
 }
 
 impl CatalogVersion {
+    /// The rendered identity of the catalog a component came from:
+    /// dataset, release, crate, and completeness, so a regenerated subset
+    /// can never pass for the full catalog.
+    pub(crate) fn from_identity(identity: &crate::catalog::CatalogIdentity) -> Self {
+        Self {
+            version: identity.to_string().into_boxed_str(),
+        }
+    }
+
     /// The version as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.version
+    }
+}
+
+// ===========================================================================
+// Deprecation lines
+// ===========================================================================
+
+/// One deprecated component of a pipeline, for the explanation's
+/// deprecation lines (D77). The structured facts are readable from the
+/// pipeline itself (the endpoints' and steps' own `status` accessors);
+/// this carries what the rendering needs.
+#[derive(Clone, Debug)]
+pub(crate) struct DeprecationNote {
+    pub(crate) id: ObjectId,
+    pub(crate) name: Option<&'static str>,
+    pub(crate) successors: &'static [crate::catalog::record::RecordId],
+}
+
+impl fmt::Display for DeprecationNote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "deprecated: {}", self.id)?;
+        if let Some(name) = self.name {
+            write!(f, " ({name})")?;
+        }
+        match self.successors {
+            [] => write!(f, "; the registry names no replacement"),
+            [only] => write!(f, "; the registry names {only} as its replacement"),
+            [first, second] => write!(
+                f,
+                "; the registry names {first} and {second} as its replacements"
+            ),
+            [head @ .., last] => {
+                f.write_str("; the registry names ")?;
+                for successor in head {
+                    write!(f, "{successor}, ")?;
+                }
+                write!(f, "and {last} as its replacements")
+            }
+        }
     }
 }
 
@@ -206,6 +254,7 @@ pub struct Explanation {
     target: EndpointSummary,
     provenance: PipelineProvenance,
     steps: Vec<StepExplanation>,
+    deprecations: Vec<DeprecationNote>,
     accuracy: ComposedAccuracy,
     extent: ComposedExtentState,
     datum_notes: Vec<AmbiguityReport>,
@@ -223,6 +272,7 @@ impl Explanation {
         target: EndpointSummary,
         provenance: PipelineProvenance,
         steps: Vec<StepExplanation>,
+        deprecations: Vec<DeprecationNote>,
         accuracy: ComposedAccuracy,
         extent: ComposedExtentState,
         datum_notes: Vec<AmbiguityReport>,
@@ -235,6 +285,7 @@ impl Explanation {
             target,
             provenance,
             steps,
+            deprecations,
             accuracy,
             extent,
             datum_notes,
@@ -359,6 +410,11 @@ impl fmt::Display for Explanation {
                 writeln!(f, "    fitness: {note}")?;
             }
         }
+        // One line per deprecated component (source, target, each step),
+        // after the steps.
+        for deprecation in &self.deprecations {
+            writeln!(f, "  {deprecation}")?;
+        }
         writeln!(f, "  accuracy: {}", self.accuracy)?;
         for spread in self.accuracy.ensemble_spreads() {
             writeln!(
@@ -368,33 +424,7 @@ impl fmt::Display for Explanation {
                 spread.ensemble()
             )?;
         }
-        match &self.extent {
-            ComposedExtentState::NoneStated => {
-                writeln!(f, "  area of use: no composed extent stated")?;
-            }
-            ComposedExtentState::Single(Extent::BoundingBox(bbox)) => {
-                writeln!(
-                    f,
-                    "  area of use: longitude {} to {}, latitude {} to {}",
-                    bbox.west_deg(),
-                    bbox.east_deg(),
-                    bbox.south_deg(),
-                    bbox.north_deg()
-                )?;
-            }
-            ComposedExtentState::NotSingleBox => {
-                writeln!(
-                    f,
-                    "  area of use: not representable as a single box; each step's extent applies per point"
-                )?;
-            }
-            ComposedExtentState::EmptyIntersection => {
-                writeln!(
-                    f,
-                    "  area of use: the step extents do not overlap; every point is outside some step's extent"
-                )?;
-            }
-        }
+        write_extent_state(f, &self.extent)?;
         if self.datum_notes.is_empty() && self.frame_notes.is_empty() {
             writeln!(f, "  datum notes: none")?;
         } else {
@@ -416,5 +446,55 @@ impl fmt::Display for Explanation {
             )?,
         }
         write!(f, "  fallback: {}", self.fallback)
+    }
+}
+
+/// The rendering of the composed extent state, one `area of use` line.
+fn write_extent_state(f: &mut fmt::Formatter<'_>, extent: &ComposedExtentState) -> fmt::Result {
+    match extent {
+        ComposedExtentState::NoneStated => {
+            writeln!(f, "  area of use: no composed extent stated")
+        }
+        ComposedExtentState::Single(Extent::BoundingBox(bbox)) => {
+            writeln!(
+                f,
+                "  area of use: longitude {} to {}, latitude {} to {}",
+                bbox.west_deg(),
+                bbox.east_deg(),
+                bbox.south_deg(),
+                bbox.north_deg()
+            )
+        }
+        // A multi-box extent renders its boxes in registry order, each in
+        // the single-box form (D85).
+        ComposedExtentState::Single(Extent::Boxes(boxes)) => {
+            f.write_str("  area of use: ")?;
+            for (index, bbox) in boxes.iter().enumerate() {
+                if index > 0 {
+                    f.write_str("; ")?;
+                }
+                write!(
+                    f,
+                    "longitude {} to {}, latitude {} to {}",
+                    bbox.west_deg(),
+                    bbox.east_deg(),
+                    bbox.south_deg(),
+                    bbox.north_deg()
+                )?;
+            }
+            writeln!(f)
+        }
+        ComposedExtentState::NotSingleBox => {
+            writeln!(
+                f,
+                "  area of use: not representable as a single box; each step's extent applies per point"
+            )
+        }
+        ComposedExtentState::EmptyIntersection => {
+            writeln!(
+                f,
+                "  area of use: the step extents do not overlap; every point is outside some step's extent"
+            )
+        }
     }
 }

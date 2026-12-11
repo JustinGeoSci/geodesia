@@ -1,16 +1,14 @@
 # crates/geodesia/clippy.toml
 #
-# The determinism lint (D56). The standard library's transcendental methods
-# dispatch to the platform's libm and round the final bits differently from
-# platform to platform; the engine's results must not. Every transcendental
-# call goes through the facade in src/math.rs, which carries the one scoped
-# allow. The exact operations (sqrt, copysign, abs, max, min, clamp,
-# rem_euclid) are refused as std/core methods and routed through
-# src/math/exact.rs, which supplies them in no_std form
-# (D65, D66). powi and mul_add are refused
-# because their evaluation (multiplication order, fused rounding) is a
-# per-site accuracy decision the engine has not taken anywhere; a site that
-# wants one goes through a recorded decision first.
+# The determinism lint. The standard library's transcendental methods dispatch 
+# to the platform's libm and round the final bits differently from platform to 
+# platform; the engine's results must not. Every transcendental call goes 
+# through the facade in src/math.rs, which carries the one scoped allow. The 
+# exact operations (sqrt, copysign, abs, max, min, clamp, rem_euclid) are refused 
+# as std/core methods and routed through src/math/exact.rs, which supplies them in 
+# no_std form. powi and mul_add are refused because their evaluation (multiplication 
+# order, fused rounding) is a per-site accuracy decision the engine has not taken 
+# anywhere; a site that wants one goes through a recorded decision first.
 
 disallowed-methods = [
     { path = "f64::sin", reason = "call crate::math::sin; std transcendentals are platform-dependent (D56)" },
@@ -28,10 +26,10 @@ disallowed-methods = [
     { path = "f64::acosh", reason = "no facade function; the engine has no call site for acosh (D56)" },
     { path = "f64::atanh", reason = "call crate::math::atanh; std transcendentals are platform-dependent (D56)" },
     { path = "f64::exp", reason = "call crate::math::exp; std transcendentals are platform-dependent (D56)" },
-    { path = "f64::exp_m1", reason = "no facade function; the engine has no call site for exp_m1 (D56)" },
+    { path = "f64::exp_m1", reason = "call crate::math::expm1; std transcendentals are platform-dependent (D56)" },
     { path = "f64::exp2", reason = "no facade function; the engine has no call site for exp2 (D56)" },
-    { path = "f64::ln", reason = "no facade function; the engine has no ln call site (D56)" },
-    { path = "f64::ln_1p", reason = "no facade function; the engine has no call site for ln_1p (D56)" },
+    { path = "f64::ln", reason = "call crate::math::ln; std transcendentals are platform-dependent (D56)" },
+    { path = "f64::ln_1p", reason = "call crate::math::log1p; std transcendentals are platform-dependent (D56)" },
     { path = "f64::log", reason = "no facade function; the engine has no call site for log (D56)" },
     { path = "f64::log2", reason = "no facade function; the engine has no call site for log2 (D56)" },
     { path = "f64::log10", reason = "no facade function; the engine has no call site for log10 (D56)" },

@@ -31,7 +31,7 @@ Documented disagreements with a reference implementation, each with a statement 
 
 **Which answer is correct, and why.** Both are correct to their own statements, and the divergence is fully characterized. It is the published series' truncation, measured globally at 1.951e-12 rad on WGS 84 (1.12e-10 degree, 0.0125 mm of ground; 20,000 points per ellipsoid of Geodesia's inverse against an exact inversion of the isometric latitude, worst near 13 degrees of conformal latitude, recorded in the kernel documentation). Geodesia deliberately implements the authority's published closed form, a fixed operation sequence with a published accuracy, rather than an iterative inverse, which would put convergence behavior in Geodesia. The comparison suite asserts the divergence stays inside the measured ceiling (2e-5 m asserted); anything larger is a defect to triage, not truncation.
 
-**Status.** Standing, by design; re-measure when the pinned reference version changes. Copied figures carry these stamps: PROJ 9.6.2 via the proj crate =0.31.0 (library backend), geodesia 0.1.0, GIGS v2.1.0 (EPSG Dataset 10.019), 2026-11-29.
+**Status.** Standing, by design; re-measure when the pinned reference version changes. Copied figures carry these stamps: PROJ 9.6.2 via the proj crate =0.31.0 (library backend), geodesia 0.2.0, GIGS v2.1.0 (EPSG Dataset 10.019), 2026-12-08.
 
 ## DIV-003: Transverse Mercator, fourth-order JHS versus the reference's higher-order Krüger evaluation
 
@@ -43,7 +43,7 @@ Documented disagreements with a reference implementation, each with a statement 
 
 **Which answer is correct, and why.** The higher-order evaluation is nearer the exact mapping; Geodesia's answer is correct to its own published statement, whose truncation is measured against tier-1-grade evidence rather than against the reference implementation. The anchored exact transverse Mercator reference (Thompson/Lee per Karney 2011, reproducing Karney's CC0 test set to 7.455 nm forward and 8.364 nm reverse over the 258,000 used rows against the published 9 nm ceiling) adjudicates the characterization sweep, and the reference comparison confirms the same story. Geodesia deliberately implements the authority's published statement, the one the formula-identity fitness note names, rather than a higher-order series the note does not state.
 
-**Status.** Standing, by design; re-measure when the pinned reference version changes. Copied figures carry these stamps: PROJ 9.6.2 via the proj crate =0.31.0 (library backend), geodesia 0.1.0, GIGS v2.1.0 (EPSG Dataset 10.019), TMcoords.dat md5 91b817eae34aef3cd8d67b5a4e8e798f, 2026-11-29.
+**Status.** Standing, by design; re-measure when the pinned reference version changes. Copied figures carry these stamps: PROJ 9.6.2 via the proj crate =0.31.0 (library backend), geodesia 0.2.0, GIGS v2.1.0 (EPSG Dataset 10.019), TMcoords.dat md5 91b817eae34aef3cd8d67b5a4e8e798f, 2026-12-08.
 
 ## DIV-004: The Mercator (variant A) forward near the pole
 
@@ -53,7 +53,7 @@ Documented disagreements with a reference implementation, each with a statement 
 
 **Which answer is correct, and why.** Geodesia's, at every sample. Judged against the exact northing of the defining CRS (exact flattening, exact degree-to-radian conversion, 300 bits), Geodesia is nearer at all 68, with a worst error of 2.3e-8 m, a few units in the last place of the northing, against the reference's 2.850 m at 1e-8 degree from the pole. The isometric latitude's derivative grows as sec(lat), so an evaluation that converts the latitude itself to binary64 radians hands that unbounded derivative the conversion's rounding, about 1.3e-7 m of northing divided by the distance from the pole in degrees, the whole observed difference. The reference evaluates that way. Geodesia evaluates through the colatitude d = 90 - |lat| from 45 degrees poleward, which is exact by Sterbenz's lemma, so the conversion rounding enters damped (by at most 1.111) instead of amplified, leaving only final rounding; its per-point error is tested against a bound derived from the operations, not fit to the data.
 
-**Status.** Standing; re-measure when the pinned reference version changes. Stamps: PROJ 9.6.2 via the proj crate =0.31.0 (library backend), geodesia 0.1.0, math: elementa 0.1.3, exact table mercator_near_pole (mpmath 1.4.1, 300 bits), 2026-11-29.
+**Status.** Standing; re-measure when the pinned reference version changes. Stamps: PROJ 9.6.2 via the proj crate =0.31.0 (library backend), geodesia 0.2.0, math: elementa 0.1.3, exact table mercator_near_pole (mpmath 1.4.1, 300 bits), 2026-12-08.
 
 ## DIV-005: The Popular Visualisation Pseudo Mercator forward near the pole
 
@@ -64,3 +64,23 @@ Documented disagreements with a reference implementation, each with a statement 
 **Which answer is correct, and why.** Geodesia's, at every sample, for the reason recorded at DIV-004: both compute asinh(tan lat), but the reference takes the tangent of the latitude converted to binary64 radians, whose rounding the pole amplifies to 2.859 m at 1e-8 degree from the pole, while Geodesia evaluates through the exact colatitude and stays within 1.2e-8 m of the exact northing everywhere on the approach.
 
 **Status.** Standing; re-measure when the pinned reference version changes. Stamps as DIV-004.
+
+## DIV-006: Lambert Conic Conformal (2SP) with equal standard parallels
+
+**Reference:** C PROJ 9.6.2 via the proj crate =0.31.0 (library backend), `+proj=lcc` with `+lat_1` equal to `+lat_2`.
+
+**Observation.** The reference accepts a two-parallel definition whose standard parallels are equal and computes coordinates for it, as its published source states, by taking the cone tangent at that parallel. Geodesia refuses the definition at construction with the equal-parallels reason, which names Lambert Conic Conformal (1SP), EPSG:9801, as the tangent-cone method.
+
+**Which answer is correct, and why.** Geodesia's refusal. EPSG Guidance Note 7-2 (IOGP Report 373-07-2, July 2026 edition) defines the two-parallel cone constant as a ratio that is 0/0 when the parallels are equal, so the method is undefined there; the authority's tangent cone is the one-parallel method, which Geodesia computes when the definition is stated that way. The reference's coordinates are the limit of the two-parallel formula, a definition the authority does not state, and they are returned without any mark that the definition was undefined. The registry release carried by geodesia-epsg holds one such definition, EPSG:11631, which the registry deprecated for an error in its second standard parallel; computing it would return plausible coordinates from a recorded parameter error.
+
+**Status.** Standing, by design. Stamps: PROJ 9.6.2 via the proj crate =0.31.0 (library backend), geodesia 0.2.0, EPSG Dataset 13.108, 2026-12-08.
+
+## DIV-007: The Lambert Conic Conformal forward on a near-cylinder cone
+
+**Reference:** C PROJ 9.6.2 via the proj crate =0.31.0 (library backend), `+proj=lcc` with a one-parallel definition whose origin is 1e-5 degree from the equator (scale factor 1, the Australian National Spheroid by `+a` and `+rf`).
+
+**Observation.** Over five samples spanning the cone, the forwards differ by up to 4.3e-3 m, beyond the 1e-8 m comparison tolerance.
+
+**Which answer is correct, and why.** Geodesia's. Against a 250-bit evaluation of the authority's literal statement of the method, Geodesia's forward on this cone is within one ulp of each grid coordinate; the literal binary64 evaluation loses 4.1e-3 m of northing there. On a cone this close to a cylinder the literal northing subtracts two nearly equal radii of about 3.7e13 m, where one ulp is 7.8e-3 m, so their rounding becomes the result's error. Geodesia evaluates the northing in a form proven algebraically identical to the authority's (an expm1 of the scaled isometric-latitude difference and a half-angle term), which carries no such cancellation, and its per-point error is tested against the 250-bit reference, not fit to the reference implementation.
+
+**Status.** Standing; re-measure when the pinned reference version changes. Stamps: PROJ 9.6.2 via the proj crate =0.31.0 (library backend), geodesia 0.2.0, math: elementa 0.1.3, table lcc_stress (mpmath 1.4.1, 250 bits), 2026-12-08.

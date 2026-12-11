@@ -29,7 +29,7 @@ use crate::crs::{ConversionParameter, ConversionRecord, Crs, CrsDefinition, Geog
 use crate::datum::{EnsembleInfo, Epoch, GeodeticDatum};
 use crate::ellipsoid::Ellipsoid;
 use crate::extent::{Extent, GeographicBbox};
-use crate::method::{HelmertSevenParams, Method, Step};
+use crate::method::Step;
 use crate::prime_meridian::PrimeMeridian;
 use crate::unit::Unit;
 
@@ -38,6 +38,64 @@ use crate::unit::Unit;
 pub fn core_catalog() -> &'static CatalogData {
     &CORE
 }
+
+// ===========================================================================
+// The core catalog's identity and name tables
+// ===========================================================================
+// The trait's entries carry each object's authority name. The names are
+// the ones the entries beside them already document (registry names,
+// verified with each entry's own sources); the tables index by each
+// table's key order, like the named constants, and the catalog-integrity
+// tests assert the positions.
+
+/// The core catalog's identity: it versions with the crate, so its release
+/// is the crate version, and it carries no external terms.
+pub(crate) static CORE_IDENTITY: crate::catalog::CatalogIdentity =
+    crate::catalog::CatalogIdentity {
+        dataset: "core catalog",
+        release: env!("CARGO_PKG_VERSION"),
+        crate_name: "geodesia",
+        crate_version: env!("CARGO_PKG_VERSION"),
+        completeness: crate::catalog::Completeness::Complete,
+        acknowledgment: None,
+        terms: None,
+    };
+
+/// Unit names, in the unit table's order (9001, 9003, 9102, 9201). The
+/// authority spells its length unit "metre"; the engine's own identifiers
+/// stay American.
+pub(crate) const UNIT_NAMES: [&str; 4] = ["metre", "US survey foot", "degree", "unity"];
+
+/// Ellipsoid names, in the ellipsoid table's order (7019, 7030).
+pub(crate) const ELLIPSOID_NAMES: [&str; 2] = ["GRS 1980", "WGS 84"];
+
+/// Prime meridian names (8901).
+pub(crate) const PRIME_MERIDIAN_NAMES: [&str; 1] = ["Greenwich"];
+
+/// Datum names, in the datum table's order (1116, 1383, 6269, 6322,
+/// 6326).
+pub(crate) const DATUM_NAMES: [&str; 5] = [
+    "NAD83 (National Spatial Reference System 2011)",
+    "World Geodetic System 1984 (G2296)",
+    "North American Datum 1983",
+    "World Geodetic System 1972",
+    "World Geodetic System 1984 ensemble",
+];
+
+/// CRS names, in the CRS table's order (3857, 4326, 4978, 4979, 6318,
+/// 6543, OGC:CRS84).
+pub(crate) const CRS_NAMES: [&str; 7] = [
+    "WGS 84 / Pseudo-Mercator",
+    "WGS 84",
+    "WGS 84",
+    "WGS 84",
+    "NAD83(2011)",
+    "NAD83(2011) / North Carolina (ftUS)",
+    "WGS 84 longitude-latitude",
+];
+
+/// The one transformation entry's name (EPSG:1238).
+pub(crate) const WGS72_TO_WGS84_NAME: &str = "WGS 72 to WGS 84";
 
 // ===========================================================================
 // Component values, one spelling per sourced fact
@@ -101,16 +159,6 @@ const WGS84_ELLIPSOID_VALUE: Ellipsoid = catalog_entry!(Ellipsoid::from_inverse_
     6_378_137.0,
     298.257_223_563
 ));
-
-// Popular Visualisation Sphere (EPSG:7059), a sphere of radius 6378137
-// m (the WGS 84 semi-major axis). Deprecated in the registry, and kept
-// as the published identity of the sphere the Popular Visualisation
-// (Pseudo) Mercator method computes on. Source: EPSG Geodetic Parameter
-// Dataset, ellipsoid 7059 ("Popular Visualisation Sphere",
-// SPHEROID[...,6378137,0]); verified against the registry's WKT
-// renderings.
-const POPULAR_VISUALISATION_SPHERE_VALUE: Ellipsoid =
-    catalog_entry!(Ellipsoid::sphere_static(ObjectId::epsg(7059), 6_378_137.0));
 
 // WGS 72 ellipsoid (EPSG:7043), with a = 6378135 m and 1/f = 298.26.
 // Embedded by value in the WGS 72 datum with its own identity, and
@@ -332,13 +380,12 @@ const NORTH_CAROLINA_PARAMETERS: &[ConversionParameter] = catalog_entry!(&[
 const UNIT_TABLE: &[Unit] =
     catalog_entry!(&[METER_UNIT, US_SURVEY_FOOT_UNIT, DEGREE_UNIT, UNITY_UNIT]);
 
-// Ellipsoids: EPSG 7019 (GRS 1980), 7030 (WGS 84), 7059 (Popular
-// Visualisation Sphere).
-const ELLIPSOID_TABLE: &[Ellipsoid] = catalog_entry!(&[
-    GRS80_ELLIPSOID,
-    WGS84_ELLIPSOID_VALUE,
-    POPULAR_VISUALISATION_SPHERE_VALUE,
-]);
+// Ellipsoids: EPSG 7019 (GRS 1980) and 7030 (WGS 84). The registry's
+// deprecated Popular Visualisation Sphere (EPSG:7059) is deliberately
+// not a core entry: the Pseudo Mercator method takes its sphere radius
+// from the ellipsoid's semi-major axis, and the identity is answered,
+// reported deprecated, by an EPSG data catalog.
+const ELLIPSOID_TABLE: &[Ellipsoid] = catalog_entry!(&[GRS80_ELLIPSOID, WGS84_ELLIPSOID_VALUE]);
 
 // Prime meridians: EPSG 8901 (Greenwich).
 const PRIME_MERIDIAN_TABLE: &[PrimeMeridian] = catalog_entry!(&[GREENWICH_PM]);
@@ -538,18 +585,6 @@ pub fn wgs84_ellipsoid() -> &'static Ellipsoid {
     &CORE.ellipsoids[1]
 }
 
-/// The sphere used by the Popular Visualisation Pseudo Mercator method
-/// (EPSG:7059, "Popular Visualisation Sphere", radius 6 378 137 m).
-///
-/// The registry has deprecated this entry (the current Web Mercator CRS is
-/// defined on the WGS 84 ellipsoid, with the method itself taking the
-/// sphere radius from the ellipsoid's semi-major axis); it is kept here,
-/// so stated, because it is the published identity of that sphere.
-#[must_use]
-pub fn popular_visualisation_sphere() -> &'static Ellipsoid {
-    &CORE.ellipsoids[2]
-}
-
 /// Greenwich prime meridian (EPSG:8901): 0 degrees by definition.
 #[must_use]
 pub fn greenwich() -> &'static PrimeMeridian {
@@ -700,37 +735,26 @@ pub fn nad83_2011_north_carolina_ftus() -> &'static Crs {
 ///
 /// None, because the agency source states no area of use, and this
 /// catalog never invents one.
-///
-/// # Panics
-///
-/// Only on a catalog build defect, which the catalog tests catch before
-/// any release; never reachable through a data path.
-// The one audited runtime `expect` in this crate (D65). The workspace
-// denies expect_used everywhere else. Any further exception must meet
-// the same justification. Every value here is fixed at compile time and
-// source-traced, the catalog-integrity tests construct this entry so a
-// panic is a build defect caught before any release, and it is never
-// reachable through a data path at runtime. `Step` construction is not
-// `const`, so this entry cannot move into the compile-time catalog.
-#[allow(clippy::expect_used)]
+// The entry's values pass the Helmert `const` validator inside
+// `catalog_entry!`, so an invalid value is a compile error and the
+// function body is infallible: the token can exist only where the checks
+// passed (D81). No `expect` remains in this crate.
 #[must_use]
 pub fn wgs72_to_wgs84() -> Step {
     // Registry verification (never sourcing): EPSG transformation 1238
     // states this parameter set with scale difference 0.219 ppm and
     // accuracy 2.0 m; the registry's 1237 is a different transformation
     // (scale 0.2263 ppm). Verified against the registry.
-    let method = Method::PositionVectorTransformation(HelmertSevenParams::new(
-        [0.0, 0.0, 4.5],
-        [0.0, 0.0, 0.554],
-        0.219,
-    ));
-    Step::transformation_with_source(
-        method,
-        ObjectId::epsg(6322),
-        ObjectId::epsg(6326),
-        2.0,
-        crate::accuracy::AccuracySource::CoreCatalog(ObjectId::epsg(1238)),
-        None,
-    )
-    .expect("EPSG:1238 catalog entry is valid")
+    const ENTRY: crate::method::ValidatedHelmert =
+        catalog_entry!(crate::method::validate_helmert_entry(
+            crate::method::HelmertKind::PositionVector,
+            [0.0, 0.0, 4.5],
+            [0.0, 0.0, 0.554],
+            0.219,
+            crate::catalog::record::RecordId::new("EPSG", 6322),
+            crate::catalog::record::RecordId::new("EPSG", 6326),
+            2.0,
+            crate::catalog::record::RecordId::new("EPSG", 1238),
+        ));
+    Step::from_validated_helmert(ENTRY)
 }

@@ -40,11 +40,7 @@ fn catalog_unit_constants_are_catalog_lookups() {
 #[test]
 fn catalog_ellipsoid_and_meridian_constants_are_catalog_lookups() {
     let catalog = cat::core_catalog();
-    for (constant, code) in [
-        (cat::grs80(), 7019),
-        (cat::wgs84_ellipsoid(), 7030),
-        (cat::popular_visualisation_sphere(), 7059),
-    ] {
+    for (constant, code) in [(cat::grs80(), 7019), (cat::wgs84_ellipsoid(), 7030)] {
         let looked_up = catalog
             .ellipsoid(&epsg(code))
             .unwrap_or_else(|| panic!("EPSG:{code}"));
@@ -131,12 +127,6 @@ fn catalog_ellipsoid_values_match_their_sources() {
     assert_eq!(
         cat::wgs84_ellipsoid().inverse_flattening(),
         Some(298.257_223_563)
-    );
-    // Popular Visualisation Sphere (EPSG:7059): radius 6378137, sphere.
-    assert!(cat::popular_visualisation_sphere().is_sphere());
-    assert_eq!(
-        cat::popular_visualisation_sphere().semi_major_m(),
-        6_378_137.0
     );
     // Greenwich (EPSG:8901): longitude 0 degrees.
     assert_eq!(cat::greenwich().greenwich_longitude(), 0.0);

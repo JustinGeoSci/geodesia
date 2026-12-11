@@ -44,12 +44,20 @@ use crate::error::ConstructionError;
 /// Where a stated accuracy figure (or a parameter set) came from. A
 /// caller-supplied figure composes like any other but is marked in
 /// explanations as the caller's claim, never the engine's vouch.
+///
+/// Non-exhaustive: more sources may be added. Treat an unrecognized variant
+/// as a source you cannot interpret; it is still a stated claim, never the
+/// engine's vouch.
 #[derive(Clone, PartialEq, Eq, Debug)]
+#[non_exhaustive]
 pub enum AccuracySource {
     /// Stated by a core-catalog entry, identified here.
     CoreCatalog(ObjectId),
     /// Supplied by the caller, composed but never vouched for.
     CallerSupplied,
+    /// Stated by a loaded catalog's record, identified here; the catalog
+    /// itself is named on the explanation's catalog version line.
+    Catalog(ObjectId),
 }
 
 impl fmt::Display for AccuracySource {
@@ -57,6 +65,7 @@ impl fmt::Display for AccuracySource {
         match self {
             AccuracySource::CoreCatalog(id) => write!(f, "core catalog ({id})"),
             AccuracySource::CallerSupplied => f.write_str("caller-supplied"),
+            AccuracySource::Catalog(id) => write!(f, "catalog ({id})"),
         }
     }
 }
@@ -234,6 +243,32 @@ impl StepAccuracy {
             accuracy.fitness = vec![FitnessNote::ExactSevenParameterInverse];
         }
         Ok(accuracy)
+    }
+
+    /// The stated accuracy of a compile-time validated catalog entry,
+    /// with the method's own fitness notes. Infallible on purpose: it is
+    /// called only from the validated-token path, whose `const` validator
+    /// proved the figure positive and finite, so the fallible checks of
+    /// [`StepAccuracy::stated`] have already run.
+    #[must_use]
+    pub(crate) fn stated_validated(
+        meters: f64,
+        source: AccuracySource,
+        method: &crate::method::Method,
+    ) -> Self {
+        let fitness = if matches!(
+            method,
+            crate::method::Method::PositionVectorTransformation(_)
+                | crate::method::Method::CoordinateFrameRotation(_)
+        ) {
+            vec![FitnessNote::ExactSevenParameterInverse]
+        } else {
+            Vec::new()
+        };
+        Self {
+            status: DefinitionalStatus::Stated { meters, source },
+            fitness,
+        }
     }
 
     /// The definitional status.

@@ -159,6 +159,30 @@ pub enum PipelineConstructionError {
         /// The largest characterized value.
         maximum: f64,
     },
+    /// Strict mode refuses a pipeline built on a component the registry
+    /// deprecates (D77). The deprecated definition is still exactly the
+    /// one its identity names; strict work simply declines to build on
+    /// it.
+    DeprecatedComponent {
+        /// The deprecated component's identity.
+        component: ObjectId,
+    },
+    /// The authority marks the operation's method as not reversible, so
+    /// its inverse is not computed (D86); an engine-computed inverse
+    /// would be an engine-defined extension, which is a P9 decision,
+    /// never a default.
+    NotReversible {
+        /// The operation's identity.
+        operation: ObjectId,
+    },
+    /// The two standard parallels of a 2SP definition are equal, where the
+    /// method's defining formula for the cone constant is undefined (0/0).
+    EqualStandardParallels {
+        /// The refusing method's identity, "EPSG:9802".
+        method: &'static str,
+        /// The common latitude, in degrees.
+        latitude_deg: f64,
+    },
 }
 
 impl fmt::Display for PipelineConstructionError {
@@ -215,6 +239,23 @@ impl fmt::Display for PipelineConstructionError {
                 "outside the characterized range of {method}: {quantity} {value} exceeds \
                  {maximum}; the defining series' truncation is characterized only up to that \
                  value"
+            ),
+            PipelineConstructionError::DeprecatedComponent { component } => {
+                write!(f, "strict mode refuses a deprecated component: {component}")
+            }
+            PipelineConstructionError::NotReversible { operation } => write!(
+                f,
+                "the authority marks the method of {operation} as not reversible; its inverse \
+                 is not computed"
+            ),
+            PipelineConstructionError::EqualStandardParallels {
+                method,
+                latitude_deg,
+            } => write!(
+                f,
+                "the standard parallels of {method} are equal ({latitude_deg} degrees); the \
+                 two-parallel definition is undefined there, and a cone tangent at one parallel \
+                 is Lambert Conic Conformal (1SP), EPSG:9801"
             ),
         }
     }
@@ -1056,6 +1097,412 @@ fn jhs_origin_arc_m(
     rectifying_radius_m * xi0
 }
 
+// ===========================================================================
+// Lambert Conic Conformal parameters
+// ===========================================================================
+
+/// Which parameter layout a Lambert Conic Conformal definition uses. The
+/// layout is the method identity (9802 against 9801); the kernel never
+/// branches on it, because both reduce to the same constants.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LambertLayout {
+    /// Two standard parallels, EPSG:9802.
+    TwoStandardParallels,
+    /// One standard parallel at the natural origin, EPSG:9801.
+    OneStandardParallel,
+}
+
+/// Parameters of the Lambert Conic Conformal projection, two standard
+/// parallels (EPSG:9802) or one (EPSG:9801), computed once from a
+/// validated ellipsoid and the conversion's defining parameters.
+///
+/// # Both layouts reduce to one set of kernel constants
+///
+/// Construction folds either layout into the cone constant n, a signed
+/// reference radius, the reference isometric latitude, and the grid
+/// reference (E, N, longitude); the kernel is one function of those
+/// constants (the kernel's documentation carries the identity). A
+/// definition centered in the southern hemisphere carries negative n and
+/// a negative radius, the note's own convention.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct LambertConicParams {
+    direction: ProjectionDirection,
+    semi_major_m: f64,
+    /// First eccentricity e, computed once from the ellipsoid's
+    /// flattening: e^2 = f (2 - f).
+    eccentricity: f64,
+    /// First eccentricity squared, e^2 = f (2 - f).
+    eccentricity_squared: f64,
+    /// The cone constant n, in (-1, 1) excluding 0; negative for a
+    /// southern cone.
+    cone_constant: f64,
+    /// The kernel's reference radius, in meters, with n's sign: the
+    /// false origin's radius, or the defining parallel's when the false
+    /// origin is the cone's apex.
+    reference_radius_m: f64,
+    /// The isometric latitude of the reference parallel (the false or
+    /// natural origin's, or the first standard parallel's at an apex
+    /// origin).
+    reference_psi: f64,
+    /// The longitude the grid is centered on, in degrees.
+    reference_longitude_deg: f64,
+    /// The grid easting of the reference origin, in meters.
+    reference_easting_m: f64,
+    /// The grid northing of the reference origin, in meters.
+    reference_northing_m: f64,
+    /// Whether the false origin sits at the cone's apex, where its
+    /// radius is exactly zero and the reference moves to the defining
+    /// parallel.
+    origin_at_apex: bool,
+    /// The parameter layout this definition used.
+    layout: LambertLayout,
+}
+
+impl LambertConicParams {
+    /// EPSG:9802. Arguments in the registry's parameter order: latitude
+    /// and longitude of false origin (8821, 8822), latitudes of the 1st
+    /// and 2nd standard parallels (8823, 8824), easting and northing at
+    /// false origin (8826, 8827).
+    ///
+    /// # Errors
+    ///
+    /// [`PipelineConstructionError::InvalidParameter`] when a latitude
+    /// parameter is not a latitude (outside -90 to 90 degrees or not
+    /// finite), when a standard parallel or the false origin lies where
+    /// the cone degenerates (a parallel at a pole, parallels of opposite
+    /// sign making n zero, the false origin at the pole beyond the
+    /// apex), or when any other parameter is not finite;
+    /// [`PipelineConstructionError::EqualStandardParallels`] when the two
+    /// standard parallels are equal, where the two-parallel cone constant
+    /// is undefined;
+    /// [`PipelineConstructionError::OutsideCharacterizedRange`] when the
+    /// ellipsoid's first eccentricity exceeds 0.12, the shared
+    /// characterized edge.
+    // The degeneracy comparisons are exact-value dispatch. The stated
+    // parameters decide, with no tolerance.
+    #[allow(clippy::too_many_arguments)] // the method's six parameters plus direction and ellipsoid
+    #[allow(clippy::float_cmp)]
+    pub fn two_standard_parallels(
+        direction: ProjectionDirection,
+        ellipsoid: &Ellipsoid,
+        latitude_of_false_origin_deg: f64,
+        longitude_of_false_origin_deg: f64,
+        latitude_of_first_parallel_deg: f64,
+        latitude_of_second_parallel_deg: f64,
+        easting_at_false_origin_m: f64,
+        northing_at_false_origin_m: f64,
+    ) -> Result<Self, PipelineConstructionError> {
+        require_latitude(
+            latitude_of_false_origin_deg,
+            "Latitude of false origin",
+            "the latitude of false origin must lie between -90 and 90 degrees inclusive",
+        )?;
+        require_latitude(
+            latitude_of_first_parallel_deg,
+            "Latitude of 1st standard parallel",
+            "a standard parallel must lie between -90 and 90 degrees inclusive",
+        )?;
+        require_latitude(
+            latitude_of_second_parallel_deg,
+            "Latitude of 2nd standard parallel",
+            "a standard parallel must lie between -90 and 90 degrees inclusive",
+        )?;
+        if !longitude_of_false_origin_deg.is_finite()
+            || !easting_at_false_origin_m.is_finite()
+            || !northing_at_false_origin_m.is_finite()
+        {
+            return Err(PipelineConstructionError::InvalidParameter {
+                field: "Lambert Conic Conformal (2SP)",
+                reason: "every parameter must be finite",
+            });
+        }
+        // The degeneracies, decided exactly on the stated parameters
+        // (D48, D75), most specific first: a parallel at a pole flattens
+        // the cone into a plane whatever else holds, so it wins over the
+        // equal-parallels refusal (whose message recommends 1SP, itself
+        // refused at a pole); equal parallels next; then the
+        // antisymmetric pair, whose cone constant is zero.
+        if crate::math::exact::fabs(latitude_of_first_parallel_deg) == 90.0
+            || crate::math::exact::fabs(latitude_of_second_parallel_deg) == 90.0
+        {
+            return Err(PipelineConstructionError::InvalidParameter {
+                field: if crate::math::exact::fabs(latitude_of_first_parallel_deg) == 90.0 {
+                    "Latitude of 1st standard parallel"
+                } else {
+                    "Latitude of 2nd standard parallel"
+                },
+                reason: "a standard parallel at a pole flattens the cone into a plane, where \
+                         the conic formulas are not defined",
+            });
+        }
+        if latitude_of_first_parallel_deg == latitude_of_second_parallel_deg {
+            return Err(PipelineConstructionError::EqualStandardParallels {
+                method: "EPSG:9802",
+                latitude_deg: latitude_of_first_parallel_deg,
+            });
+        }
+        if latitude_of_first_parallel_deg == -latitude_of_second_parallel_deg {
+            return Err(PipelineConstructionError::InvalidParameter {
+                field: "Latitude of 2nd standard parallel",
+                reason: "the cone degenerates to a cylinder (n = 0), where the conic formulas \
+                         are not defined",
+            });
+        }
+        let eccentricity = characterized_eccentricity(ellipsoid, "EPSG:9802")?;
+        // The cancellation-free cone constant (D87); the identities and
+        // the measurement live at the kernel's `cone_constant_two_parallels`.
+        let cone_constant = crate::methods::lcc::cone_constant_two_parallels(
+            latitude_of_first_parallel_deg,
+            latitude_of_second_parallel_deg,
+            eccentricity,
+        );
+        let apex_pole_deg = crate::math::exact::copysign(90.0, cone_constant);
+        if latitude_of_false_origin_deg == -apex_pole_deg {
+            return Err(PipelineConstructionError::InvalidParameter {
+                field: "Latitude of false origin",
+                reason: "the false origin lies at the pole beyond the cone's apex, where the \
+                         projection is not defined",
+            });
+        }
+        let parallel_radius_m = crate::methods::lcc::parallel_radius_m(
+            ellipsoid.semi_major_m(),
+            1.0,
+            latitude_of_first_parallel_deg,
+            eccentricity,
+            cone_constant,
+        );
+        let parallel_psi =
+            crate::methods::mercator::isometric_psi(latitude_of_first_parallel_deg, eccentricity);
+        // The reference: the false origin's radius and isometric
+        // latitude, except at the apex pole, where the radius is exactly
+        // zero and the defining parallel carries the reference instead
+        // (the kernel's documentation has the identity).
+        let origin_at_apex = latitude_of_false_origin_deg == apex_pole_deg;
+        let (reference_radius_m, reference_psi) = if origin_at_apex {
+            (parallel_radius_m, parallel_psi)
+        } else {
+            let origin_psi =
+                crate::methods::mercator::isometric_psi(latitude_of_false_origin_deg, eccentricity);
+            (
+                parallel_radius_m * crate::math::exp(-cone_constant * (origin_psi - parallel_psi)),
+                origin_psi,
+            )
+        };
+        let f = ellipsoid.flattening();
+        Ok(Self {
+            direction,
+            semi_major_m: ellipsoid.semi_major_m(),
+            eccentricity,
+            eccentricity_squared: f * (2.0 - f),
+            cone_constant,
+            reference_radius_m,
+            reference_psi,
+            reference_longitude_deg: longitude_of_false_origin_deg,
+            reference_easting_m: easting_at_false_origin_m,
+            reference_northing_m: northing_at_false_origin_m,
+            origin_at_apex,
+            layout: LambertLayout::TwoStandardParallels,
+        })
+    }
+
+    /// EPSG:9801. Latitude and longitude of natural origin (8801, 8802),
+    /// scale factor at natural origin (8805), false easting and false
+    /// northing (8806, 8807): the order of `TransverseMercatorParams::new`.
+    ///
+    /// # Errors
+    ///
+    /// [`PipelineConstructionError::InvalidParameter`] when the latitude
+    /// of natural origin is not a latitude (outside -90 to 90 degrees or
+    /// not finite) or lies where the cone degenerates (the equator makes
+    /// n zero, a pole flattens the cone into a plane), when the scale
+    /// factor is not finite and strictly positive, or when any other
+    /// parameter is not finite;
+    /// [`PipelineConstructionError::OutsideCharacterizedRange`] when the
+    /// ellipsoid's first eccentricity exceeds 0.12, the shared
+    /// characterized edge.
+    /// The degeneracy comparisons are exact-value dispatch, intended. The
+    /// stated parameters decide, with no tolerance.
+    #[allow(clippy::float_cmp)]
+    pub fn one_standard_parallel(
+        direction: ProjectionDirection,
+        ellipsoid: &Ellipsoid,
+        latitude_of_natural_origin_deg: f64,
+        longitude_of_natural_origin_deg: f64,
+        scale_factor: f64,
+        false_easting_m: f64,
+        false_northing_m: f64,
+    ) -> Result<Self, PipelineConstructionError> {
+        require_latitude(
+            latitude_of_natural_origin_deg,
+            "Latitude of natural origin",
+            "the latitude of natural origin must lie between -90 and 90 degrees inclusive",
+        )?;
+        if !(scale_factor.is_finite() && scale_factor > 0.0) {
+            return Err(PipelineConstructionError::InvalidParameter {
+                field: "Scale factor at natural origin",
+                reason: "the scale factor must be a positive finite number",
+            });
+        }
+        if !longitude_of_natural_origin_deg.is_finite()
+            || !false_easting_m.is_finite()
+            || !false_northing_m.is_finite()
+        {
+            return Err(PipelineConstructionError::InvalidParameter {
+                field: "Lambert Conic Conformal (1SP)",
+                reason: "every parameter must be finite",
+            });
+        }
+        // The degeneracies (D48, D75). A pole flattens the tangent cone
+        // into a plane, and the equator unrolls it into a cylinder
+        // (n = sin 0 = 0).
+        if crate::math::exact::fabs(latitude_of_natural_origin_deg) == 90.0 {
+            return Err(PipelineConstructionError::InvalidParameter {
+                field: "Latitude of natural origin",
+                reason: "a standard parallel at a pole flattens the cone into a plane, where \
+                         the conic formulas are not defined",
+            });
+        }
+        if latitude_of_natural_origin_deg == 0.0 {
+            return Err(PipelineConstructionError::InvalidParameter {
+                field: "Latitude of natural origin",
+                reason: "the cone degenerates to a cylinder (n = 0), where the conic formulas \
+                         are not defined",
+            });
+        }
+        let eccentricity = characterized_eccentricity(ellipsoid, "EPSG:9801")?;
+        // The note's own cone constant for the tangent cone, n = sin of
+        // the latitude of natural origin.
+        let cone_constant = math::sin(latitude_of_natural_origin_deg.to_radians());
+        let reference_radius_m = crate::methods::lcc::parallel_radius_m(
+            ellipsoid.semi_major_m(),
+            scale_factor,
+            latitude_of_natural_origin_deg,
+            eccentricity,
+            cone_constant,
+        );
+        let reference_psi =
+            crate::methods::mercator::isometric_psi(latitude_of_natural_origin_deg, eccentricity);
+        let f = ellipsoid.flattening();
+        Ok(Self {
+            direction,
+            semi_major_m: ellipsoid.semi_major_m(),
+            eccentricity,
+            eccentricity_squared: f * (2.0 - f),
+            cone_constant,
+            reference_radius_m,
+            reference_psi,
+            reference_longitude_deg: longitude_of_natural_origin_deg,
+            reference_easting_m: false_easting_m,
+            reference_northing_m: false_northing_m,
+            origin_at_apex: false,
+            layout: LambertLayout::OneStandardParallel,
+        })
+    }
+
+    /// Which way this step runs.
+    pub(crate) fn direction(&self) -> ProjectionDirection {
+        self.direction
+    }
+
+    /// The ellipsoid's first eccentricity e (e^2 = f (2 - f)).
+    pub(crate) fn eccentricity(&self) -> f64 {
+        self.eccentricity
+    }
+
+    /// The cone constant n, with the southern cone's negative sign.
+    pub(crate) fn cone_constant(&self) -> f64 {
+        self.cone_constant
+    }
+
+    /// The sign of the cone constant, as the apex pole's sign and the
+    /// note's atan2 sign rule (sigma).
+    pub(crate) fn apex_sign(&self) -> f64 {
+        crate::math::exact::copysign(1.0, self.cone_constant)
+    }
+
+    /// The kernel's reference radius, in meters, with n's sign.
+    pub(crate) fn reference_radius_m(&self) -> f64 {
+        self.reference_radius_m
+    }
+
+    /// The isometric latitude of the reference parallel.
+    pub(crate) fn reference_psi(&self) -> f64 {
+        self.reference_psi
+    }
+
+    /// The longitude the grid is centered on, in degrees.
+    pub(crate) fn reference_longitude_deg(&self) -> f64 {
+        self.reference_longitude_deg
+    }
+
+    /// The grid easting of the reference origin, in meters.
+    pub(crate) fn reference_easting_m(&self) -> f64 {
+        self.reference_easting_m
+    }
+
+    /// The grid northing of the reference origin, in meters.
+    pub(crate) fn reference_northing_m(&self) -> f64 {
+        self.reference_northing_m
+    }
+
+    /// Whether the false origin sits at the cone's apex.
+    pub(crate) fn origin_at_apex(&self) -> bool {
+        self.origin_at_apex
+    }
+
+    pub(crate) fn reversed(&self) -> Self {
+        Self {
+            direction: match self.direction {
+                ProjectionDirection::GeographicToProjected => {
+                    ProjectionDirection::ProjectedToGeographic
+                }
+                ProjectionDirection::ProjectedToGeographic => {
+                    ProjectionDirection::GeographicToProjected
+                }
+            },
+            ..*self
+        }
+    }
+}
+
+/// A finite latitude within [-90, 90] degrees, refused with its
+/// parameter's own field and reason otherwise.
+fn require_latitude(
+    value_deg: f64,
+    field: &'static str,
+    reason: &'static str,
+) -> Result<(), PipelineConstructionError> {
+    if value_deg.is_finite() && crate::math::exact::fabs(value_deg) <= 90.0 {
+        Ok(())
+    } else {
+        Err(PipelineConstructionError::InvalidParameter { field, reason })
+    }
+}
+
+/// The shared characterized-eccentricity bound (D78). The Lambert Conic
+/// Conformal layouts admit exactly the ellipsoids Mercator variant A and
+/// the Transverse Mercator admit, pinned at the same representable edge,
+/// 0.12 in the first eccentricity. The agreement sweep against the
+/// 250-bit reference covers the admitted class to this endpoint
+/// (the reference suite); beyond it no accuracy is demonstrated, and an
+/// uncharacterized result is never returned as though it had one.
+fn characterized_eccentricity(
+    ellipsoid: &Ellipsoid,
+    method: &'static str,
+) -> Result<f64, PipelineConstructionError> {
+    let f = ellipsoid.flattening();
+    let eccentricity = crate::math::exact::sqrt(f * (2.0 - f));
+    if eccentricity > VARIANT_A_CHARACTERIZED_ECCENTRICITY {
+        return Err(PipelineConstructionError::OutsideCharacterizedRange {
+            method,
+            quantity: "eccentricity",
+            value: eccentricity,
+            maximum: VARIANT_A_CHARACTERIZED_ECCENTRICITY,
+        });
+    }
+    Ok(eccentricity)
+}
+
 /// Which way the geographic/geocentric conversion runs. EPSG:9602 covers
 /// both directions under one method identity; the direction is a property
 /// of the step, not a different method.
@@ -1236,6 +1683,10 @@ pub enum Method {
     /// Transverse Mercator (EPSG:9807), either direction, computed with
     /// the JHS formulas.
     TransverseMercator(TransverseMercatorParams),
+    /// Lambert Conic Conformal (2SP), EPSG:9802, either direction.
+    LambertConicConformal2Sp(LambertConicParams),
+    /// Lambert Conic Conformal (1SP), EPSG:9801, either direction.
+    LambertConicConformal1Sp(LambertConicParams),
 }
 
 /// The GEODESIA-authority identity of the general per-axis unit
@@ -1326,6 +1777,20 @@ impl Method {
             // 8805, 8806, 8807, information source EPSG Guidance Note
             // 7-2. Both directions fall under the one identity.
             Method::TransverseMercator(_) => Ok((ObjectId::epsg(9807), "Transverse Mercator")),
+            // Verified against the registry renderings of method 9802
+            // "Lambert Conic Conformal (2SP)", reversible, parameters
+            // 8821, 8822, 8823, 8824, 8826, 8827, and method 9801
+            // "Lambert Conic Conformal (1SP)", reversible, parameters
+            // 8801, 8802, 8805, 8806, 8807; information source EPSG
+            // Guidance Note 7-2. Each covers both directions under its
+            // one identity; the layout is the method, so the variant
+            // carries it.
+            Method::LambertConicConformal2Sp(_) => {
+                Ok((ObjectId::epsg(9802), "Lambert Conic Conformal (2SP)"))
+            }
+            Method::LambertConicConformal1Sp(_) => {
+                Ok((ObjectId::epsg(9801), "Lambert Conic Conformal (1SP)"))
+            }
         }
     }
 }
@@ -1350,6 +1815,24 @@ pub struct Step {
     pub(crate) extent_check: Option<crate::pipeline::ExtentCheck>,
     input_axes: Vec<Axis>,
     output_axes: Vec<Axis>,
+    /// The registry status of the record this step came from; every path
+    /// that is not the loader's builds current steps.
+    status: crate::catalog::entry::Status,
+    /// Whether the authority marks the step's method reversible; every
+    /// method the engine implements is, so every path that is not the
+    /// loader's sets true.
+    reversible: bool,
+    /// The identity of the operation record this step came from, for the
+    /// deprecation line and the reversibility refusal; None outside the
+    /// loader.
+    operation: Option<ObjectId>,
+    /// The record's name, for the deprecation line; None outside the
+    /// loader, which renders the identity alone.
+    record_name: Option<&'static str>,
+    /// The identity of the catalog the step came from; None outside the
+    /// loader, so core-only explanations keep their existing catalog
+    /// version line.
+    pub(crate) catalog: Option<&'static crate::catalog::CatalogIdentity>,
 }
 
 impl Step {
@@ -1477,8 +1960,9 @@ impl Step {
     /// deprecated EPSG:1069, whose "Unit conversion scalar" is
     /// cross-checked against the vetted unit factors rather than used as a
     /// factor, and the projection records EPSG:1024 (Popular Visualisation
-    /// Pseudo Mercator), EPSG:9804 (Mercator variant A), and EPSG:9807
-    /// (Transverse Mercator), which require
+    /// Pseudo Mercator), EPSG:9804 (Mercator variant A), EPSG:9807
+    /// (Transverse Mercator), EPSG:9802 (Lambert Conic Conformal (2SP)),
+    /// and EPSG:9801 (Lambert Conic Conformal (1SP)), which require
     /// the base CRS's ellipsoid, every defining parameter present by its
     /// registry name, angular parameters in degrees, linear parameters in
     /// meters, and the scale factor in unity. Every other method is
@@ -1538,6 +2022,10 @@ impl Step {
             "Mercator (variant A)"
         } else if *id == ObjectId::epsg(9807) {
             "Transverse Mercator"
+        } else if *id == ObjectId::epsg(9802) {
+            "Lambert Conic Conformal (2SP)"
+        } else if *id == ObjectId::epsg(9801) {
+            "Lambert Conic Conformal (1SP)"
         } else {
             return None;
         };
@@ -1557,6 +2045,22 @@ impl Step {
         ellipsoid: &Ellipsoid,
         direction: ProjectionDirection,
     ) -> Result<Method, PipelineConstructionError> {
+        // The 2SP layout names its parameters from the false origin
+        // (GN 7-2 Table 4), so it reads them before the natural-origin
+        // reads the other projections share.
+        if *id == ObjectId::epsg(9802) {
+            let params = LambertConicParams::two_standard_parallels(
+                direction,
+                ellipsoid,
+                record_angular_degrees(record, "Latitude of false origin")?,
+                record_angular_degrees(record, "Longitude of false origin")?,
+                record_angular_degrees(record, "Latitude of 1st standard parallel")?,
+                record_angular_degrees(record, "Latitude of 2nd standard parallel")?,
+                record_linear_meters(record, "Easting at false origin")?,
+                record_linear_meters(record, "Northing at false origin")?,
+            )?;
+            return Ok(Method::LambertConicConformal2Sp(params));
+        }
         let latitude = record_angular_degrees(record, "Latitude of natural origin")?;
         let longitude = record_angular_degrees(record, "Longitude of natural origin")?;
         if *id == ObjectId::epsg(1024) {
@@ -1573,7 +2077,18 @@ impl Step {
         let scale = record_unity_scale(record, "Scale factor at natural origin")?;
         let false_easting = record_linear_meters(record, "False easting")?;
         let false_northing = record_linear_meters(record, "False northing")?;
-        if *id == ObjectId::epsg(9804) {
+        if *id == ObjectId::epsg(9801) {
+            let params = LambertConicParams::one_standard_parallel(
+                direction,
+                ellipsoid,
+                latitude,
+                longitude,
+                scale,
+                false_easting,
+                false_northing,
+            )?;
+            Ok(Method::LambertConicConformal1Sp(params))
+        } else if *id == ObjectId::epsg(9804) {
             let params = MercatorAParams::new(
                 direction,
                 ellipsoid,
@@ -1680,6 +2195,9 @@ impl Step {
         }
     }
 
+    /// The fallible half of construction: every derivation that can
+    /// refuse (the output interface, the identity, the extent
+    /// resolution), then the infallible assembly.
     fn build(
         method: Method,
         parameter_source: AccuracySource,
@@ -1694,7 +2212,7 @@ impl Step {
             None => None,
             Some(_) => Some(crate::pipeline::ExtentCheck::resolve(&input_axes)?),
         };
-        Ok(Self {
+        Ok(Self::assemble(StepParts {
             method,
             method_id,
             method_name,
@@ -1705,7 +2223,71 @@ impl Step {
             extent_check,
             input_axes,
             output_axes,
-        })
+        }))
+    }
+
+    /// The infallible half of construction: the parts a successful
+    /// `check_parts` run (the derivations in [`Step::build`]) produced,
+    /// assembled with the non-loader context (current, reversible, no
+    /// record identity, no catalog).
+    fn assemble(parts: StepParts) -> Self {
+        Self {
+            method: parts.method,
+            method_id: parts.method_id,
+            method_name: parts.method_name,
+            accuracy: parts.accuracy,
+            parameter_source: parts.parameter_source,
+            frame_pair: parts.frame_pair,
+            extent: parts.extent,
+            extent_check: parts.extent_check,
+            input_axes: parts.input_axes,
+            output_axes: parts.output_axes,
+            status: crate::catalog::entry::Status::Current,
+            reversible: true,
+            operation: None,
+            record_name: None,
+            catalog: None,
+        }
+    }
+
+    /// Attaches the loader's record context: the record's status, its
+    /// identity and name, the authority's reversibility flag, and the
+    /// catalog it came from.
+    pub(crate) fn with_record_context(
+        mut self,
+        status: crate::catalog::entry::Status,
+        operation: Option<ObjectId>,
+        record_name: Option<&'static str>,
+        reversible: bool,
+        catalog: Option<&'static crate::catalog::CatalogIdentity>,
+    ) -> Self {
+        self.status = status;
+        self.operation = operation;
+        self.record_name = record_name;
+        self.reversible = reversible;
+        self.catalog = catalog;
+        self
+    }
+
+    /// The registry status of the record this step came from; current for
+    /// every step not built by a catalog lookup (D77).
+    #[must_use]
+    pub fn status(&self) -> crate::catalog::entry::Status {
+        self.status
+    }
+
+    /// The identity named in the deprecation line and the reversibility
+    /// refusal: the operation record's where the loader set one, the
+    /// method's otherwise.
+    pub(crate) fn component_id(&self) -> ObjectId {
+        self.operation
+            .clone()
+            .unwrap_or_else(|| self.method_id.clone())
+    }
+
+    /// The record's name, where the loader set one.
+    pub(crate) fn record_name(&self) -> Option<&'static str> {
+        self.record_name
     }
 
     /// The method, with its parameters.
@@ -1759,20 +2341,35 @@ impl Step {
 
     /// This step's exact inverse. Every structural method is definitionally
     /// invertible, since the axis operations are self-inverse and a unit
-    /// conversion inverts by swapping each pair.
+    /// conversion inverts by swapping each pair. A step whose record the
+    /// authority marks not reversible refuses before any arithmetic (D86).
     pub(crate) fn inverted(&self) -> Result<Step, PipelineConstructionError> {
+        if !self.reversible {
+            return Err(PipelineConstructionError::NotReversible {
+                operation: self.component_id(),
+            });
+        }
         let method = crate::methods::inverted(&self.method)?;
         // The accuracy statement is direction-free (the registry states
         // one figure for a reversible transformation), and the frame pair
-        // swaps with the direction.
-        Self::build(
+        // swaps with the direction. The record context travels: the
+        // inverse of a deprecated step is still built on the deprecated
+        // record.
+        let inverted = Self::build(
             method,
             self.parameter_source.clone(),
             self.accuracy.clone(),
             self.frame_pair.clone().map(|(from, to)| (to, from)),
             self.output_axes.clone(),
             self.extent.clone(),
-        )
+        )?;
+        Ok(inverted.with_record_context(
+            self.status,
+            self.operation.clone(),
+            self.record_name,
+            self.reversible,
+            self.catalog,
+        ))
     }
 
     /// The declared frame pair of a transformation step, in order; None
@@ -1781,6 +2378,164 @@ impl Step {
     pub fn frame_pair(&self) -> Option<&(ObjectId, ObjectId)> {
         self.frame_pair.as_ref()
     }
+
+    /// Builds the step of a compile-time validated Helmert catalog entry.
+    /// Infallible by construction: the token exists only where
+    /// [`validate_helmert_entry`] passed inside a `const` evaluation, and
+    /// it carries exactly the facts `check_parts` (the derivations in
+    /// [`Step::build`]) would have produced for a Helmert method on
+    /// geocentric meter axes, so nothing here can fail (D81).
+    pub(crate) fn from_validated_helmert(token: ValidatedHelmert) -> Step {
+        let params = HelmertSevenParams::new(
+            token.translations_m,
+            token.rotations_arcsec,
+            token.scale_ppm,
+        );
+        // The Helmert identities of `Method::identity`, fixed facts of
+        // the two variants (the registry renderings beside that match).
+        let (method, method_id, method_name) = match token.kind {
+            HelmertKind::PositionVector => (
+                Method::PositionVectorTransformation(params),
+                ObjectId::epsg(1033),
+                "Position Vector transformation (geocentric domain)",
+            ),
+            HelmertKind::CoordinateFrame => (
+                Method::CoordinateFrameRotation(params),
+                ObjectId::epsg(1032),
+                "Coordinate Frame rotation (geocentric domain)",
+            ),
+        };
+        // The validator proved every identity's authority is EPSG, so the
+        // conversions below are plain code lookups.
+        let source = AccuracySource::CoreCatalog(ObjectId::epsg(token.source.code));
+        let accuracy = StepAccuracy::stated_validated(token.accuracy_m, source.clone(), &method);
+        Self::assemble(StepParts {
+            method,
+            method_id,
+            method_name,
+            accuracy,
+            parameter_source: source,
+            frame_pair: Some((
+                ObjectId::epsg(token.source_frame.code),
+                ObjectId::epsg(token.target_frame.code),
+            )),
+            extent: None,
+            extent_check: None,
+            input_axes: geocentric_meter_axes(),
+            output_axes: geocentric_meter_axes(),
+        })
+    }
+}
+
+/// The parts a successful `check_parts` run produced, consumed by the
+/// infallible `assemble`.
+struct StepParts {
+    method: Method,
+    method_id: ObjectId,
+    method_name: &'static str,
+    accuracy: StepAccuracy,
+    parameter_source: AccuracySource,
+    frame_pair: Option<(ObjectId, ObjectId)>,
+    extent: Option<Extent>,
+    extent_check: Option<crate::pipeline::ExtentCheck>,
+    input_axes: Vec<Axis>,
+    output_axes: Vec<Axis>,
+}
+
+// ===========================================================================
+// The compile-time validated Helmert token
+// ===========================================================================
+
+/// Which 7-parameter Helmert convention a validated entry names.
+#[derive(Clone, Copy)]
+pub(crate) enum HelmertKind {
+    /// Position Vector transformation (EPSG:1033).
+    PositionVector,
+    /// Coordinate Frame rotation (EPSG:1032). No core entry uses it yet;
+    /// the token covers both conventions so the next Helmert entry needs
+    /// no new machinery.
+    #[allow(dead_code)]
+    CoordinateFrame,
+}
+
+/// A compile-time validated Helmert catalog entry. Produced only by
+/// [`validate_helmert_entry`] inside the catalog's `catalog_entry!`
+/// confinement, so a value of this type is proof the entry's checks
+/// passed in a `const` evaluation; it is not a validation bypass, because
+/// it exists only where the validators ran (D81).
+#[derive(Clone, Copy)]
+pub(crate) struct ValidatedHelmert {
+    kind: HelmertKind,
+    translations_m: [f64; 3],
+    rotations_arcsec: [f64; 3],
+    scale_ppm: f64,
+    source_frame: crate::catalog::record::RecordId,
+    target_frame: crate::catalog::record::RecordId,
+    accuracy_m: f64,
+    /// The parameter source identity (EPSG:1238 for the one core entry).
+    source: crate::catalog::record::RecordId,
+}
+
+/// Every check `Step::transformation_with_source` makes for a Helmert
+/// entry, in `const`: parameters finite; frames distinct; the accuracy
+/// positive and finite; the method a transformation by construction (the
+/// kind enum); and no extent (the token carries none). Each identity's
+/// authority must be EPSG, so the token's identities convert without
+/// fallibility. Panics on failure, which inside `catalog_entry!` is a
+/// compile error and can never run in a program. The argument count is
+/// the entry's field inventory, which is the point of a validator that
+/// covers every field:
+#[allow(clippy::too_many_arguments)]
+pub(crate) const fn validate_helmert_entry(
+    kind: HelmertKind,
+    translations_m: [f64; 3],
+    rotations_arcsec: [f64; 3],
+    scale_ppm: f64,
+    source_frame: crate::catalog::record::RecordId,
+    target_frame: crate::catalog::record::RecordId,
+    accuracy_m: f64,
+    source: crate::catalog::record::RecordId,
+) -> ValidatedHelmert {
+    assert!(
+        translations_m[0].is_finite()
+            && translations_m[1].is_finite()
+            && translations_m[2].is_finite()
+            && rotations_arcsec[0].is_finite()
+            && rotations_arcsec[1].is_finite()
+            && rotations_arcsec[2].is_finite()
+            && scale_ppm.is_finite(),
+        "invalid core catalog entry: every Helmert parameter must be finite"
+    );
+    assert!(
+        accuracy_m.is_finite() && accuracy_m > 0.0,
+        "invalid core catalog entry: the stated accuracy must be a positive finite figure"
+    );
+    assert!(
+        record_authority_is_epsg(&source_frame)
+            && record_authority_is_epsg(&target_frame)
+            && record_authority_is_epsg(&source),
+        "invalid core catalog entry: the token's identities must be EPSG identities"
+    );
+    assert!(
+        source_frame.code != target_frame.code,
+        "invalid core catalog entry: source and target frames are identical"
+    );
+    ValidatedHelmert {
+        kind,
+        translations_m,
+        rotations_arcsec,
+        scale_ppm,
+        source_frame,
+        target_frame,
+        accuracy_m,
+        source,
+    }
+}
+
+/// Whether a record identity's authority is exactly `EPSG`.
+const fn record_authority_is_epsg(id: &crate::catalog::record::RecordId) -> bool {
+    let bytes = id.authority.as_bytes();
+    bytes.len() == 4 && bytes[0] == b'E' && bytes[1] == b'P' && bytes[2] == b'S' && bytes[3] == b'G'
 }
 
 /// Derives a unit-conversion parameter set from an input/output interface
@@ -2175,7 +2930,9 @@ fn derive_output_axes(
         // units compose through the structural methods.
         Method::MercatorVariantA(MercatorAParams { direction, .. })
         | Method::PopularVisualisationPseudoMercator(WebMercatorParams { direction, .. })
-        | Method::TransverseMercator(TransverseMercatorParams { direction, .. }) => match direction
+        | Method::TransverseMercator(TransverseMercatorParams { direction, .. })
+        | Method::LambertConicConformal2Sp(LambertConicParams { direction, .. })
+        | Method::LambertConicConformal1Sp(LambertConicParams { direction, .. }) => match direction
         {
             ProjectionDirection::GeographicToProjected => {
                 require_lon_lat_degrees(input_axes)?;

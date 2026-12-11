@@ -1,6 +1,6 @@
 # geodesia
 
-Coordinate reference systems and coordinate operations engine in Rust.
+Coordinate reference systems and coordinate operations engine.
 
 Geodesia builds coordinate reference systems (CRSs), composes coordinate operations into pipelines, and transforms coordinates through them. Every step states its accuracy, every point that cannot be transformed carries a typed reason, and the same input gives the same bits on every platform.
 
@@ -26,11 +26,19 @@ Every operation is a variant of `Method`, with validated parameters. "Exact" mea
 | Mercator (variant A) | EPSG:9804 | Exact | Series inverse |
 | Popular Visualisation Pseudo Mercator | EPSG:1024 | Exact | Visualization convention |
 | Transverse Mercator (JHS formulas), UTM included | EPSG:9807 | Exact | Series inverse; JHS formula identity |
+| Lambert Conic Conformal (2SP) | EPSG:9802 | Exact | |
+| Lambert Conic Conformal (1SP) | EPSG:9801 | Exact | |
 | Axis order reversal | EPSG:9843, EPSG:9844 | Exact | |
 | Height-depth reversal | EPSG:1068 | Exact | |
 | Unit conversion, per axis | Engine-defined | Exact | |
 
 Steps compose into a `Pipeline`, validated at construction, whose accuracy is the conservative sum of its steps with the breakdown kept.
+
+## EPSG catalog
+
+The engine carries a small core catalog of independently sourced entries (units, ellipsoids, prime meridians, datums, and CRSs the engine's own tests and examples need), each with named constants. The full EPSG Geodetic Parameter Dataset is a separate crate, [`geodesia-epsg`](https://crates.io/crates/geodesia-epsg), which carries the registry's records under the EPSG Dataset Terms of Use.
+
+Both implement the `Catalog` trait, so the same lookups work against either. A lookup returns the object with its status, current or deprecated with the registry's successors, and a deprecated code always yields the definition it names. Where the two catalogs hold the same EPSG identity they agree field for field, floats bit for bit, so a combined view over both (`Catalogs`) is safe and names the catalog that answered.
 
 ## Examples
 
@@ -125,9 +133,9 @@ Byte-identical output on the cross-target corpus across:
 
 ## What it does not do
 
-- **It does not select operations.** A pipeline is built from the steps the caller states; the engine validates them and records the caller as their source.
+- **It does not select operations.** A pipeline is built from the steps the caller states or a catalog supplies; the engine validates them and records their source.
 - **It reads no files.** It reads no geospatial formats and no datum-shift grids.
-- **It does not parse definitions.** CRS values are built through the API or taken from the core catalog, not parsed from WKT or PROJ strings.
+- **It does not parse definitions.** CRS values are built through the API or looked up in a catalog, not parsed from WKT or PROJ strings.
 
 ## Design
 
@@ -143,7 +151,7 @@ API documentation is on [docs.rs](https://docs.rs/geodesia). The [tolerance repo
 
 ## Acknowledgments
 
-The operations are validated against the worked examples of EPSG Guidance Note 7-2, against GIGS Test Procedures 5101, 5111, 5201, 5203, and 5204 (IOGP Report 430-2 v2.0; results in the [tolerance report](https://github.com/JustinGeoSci/geodesia/blob/main/TOLERANCE-REPORT.md)), and against C. F. F. Karney's transverse Mercator test set (Zenodo, doi:10.5281/zenodo.32470, CC0). The shipped tests use the Guidance Note's worked examples only; the conformance and comparison suites run outside this crate.
+The operations are validated against the worked examples of EPSG Guidance Note 7-2, against GIGS Test Procedures 5101, 5102, 5103, 5111, 5201, 5203, and 5204 (IOGP Report 430-2 v2.0; results in the [tolerance report](https://github.com/JustinGeoSci/geodesia/blob/main/TOLERANCE-REPORT.md)), and against C. F. F. Karney's transverse Mercator test set (Zenodo, doi:10.5281/zenodo.32470, CC0). The shipped tests use the Guidance Note's worked examples only; the conformance and comparison suites run outside this crate.
 
 ## References
 

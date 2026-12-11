@@ -10,6 +10,10 @@
 //! international foot (exactly 0.3048 m), are distinct values that cannot
 //! be conflated.
 
+pub mod sexagesimal;
+
+pub use sexagesimal::{Packing, SexagesimalError, decode_sexagesimal};
+
 use core::fmt;
 
 use crate::authority::ObjectId;
@@ -33,6 +37,8 @@ pub enum UnitKind {
     Linear,
     /// A dimensionless scale; base unit is unity.
     Scale,
+    /// A time; base unit is the second.
+    Time,
 }
 
 impl fmt::Display for UnitKind {
@@ -41,6 +47,7 @@ impl fmt::Display for UnitKind {
             UnitKind::Angular => "angular",
             UnitKind::Linear => "linear",
             UnitKind::Scale => "scale",
+            UnitKind::Time => "time",
         };
         f.write_str(name)
     }
@@ -90,6 +97,8 @@ pub enum Unit {
     Linear(UnitDef),
     /// A scale unit; the payload factor is units of unity per unit.
     Scale(UnitDef),
+    /// A time unit; the payload factor is seconds per unit.
+    Time(UnitDef),
 }
 
 impl Unit {
@@ -124,6 +133,17 @@ impl Unit {
     /// finite, strictly positive number.
     pub fn scale(id: ObjectId, unity_per_unit: f64) -> Result<Self, ConstructionError> {
         validated(id, unity_per_unit, "unity per unit").map(Unit::Scale)
+    }
+
+    /// Builds a time unit from seconds per unit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConstructionError::NonFiniteValue`] or
+    /// [`ConstructionError::NonPositiveValue`] when the factor is not a
+    /// finite, strictly positive number.
+    pub fn time(id: ObjectId, seconds_per_unit: f64) -> Result<Self, ConstructionError> {
+        validated(id, seconds_per_unit, "seconds per unit").map(Unit::Time)
     }
 
     /// The compile-time twin of [`Unit::angular`]: the same validator,
@@ -171,6 +191,7 @@ impl Unit {
             Unit::Angular(_) => UnitKind::Angular,
             Unit::Linear(_) => UnitKind::Linear,
             Unit::Scale(_) => UnitKind::Scale,
+            Unit::Time(_) => UnitKind::Time,
         }
     }
 
@@ -189,7 +210,7 @@ impl Unit {
 
     const fn def(&self) -> &UnitDef {
         match self {
-            Unit::Angular(d) | Unit::Linear(d) | Unit::Scale(d) => d,
+            Unit::Angular(d) | Unit::Linear(d) | Unit::Scale(d) | Unit::Time(d) => d,
         }
     }
 }

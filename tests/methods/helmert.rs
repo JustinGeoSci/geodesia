@@ -212,7 +212,7 @@ fn helmert_gn72_geocentric_translations_example_reproduces() {
 }
 
 // ===========================================================================
-// Machine-tight round trips (D42: the exact inverse)
+// Machine-tight round trips
 // ===========================================================================
 
 /// Machine precision for a geocentric round trip. Coordinates are order

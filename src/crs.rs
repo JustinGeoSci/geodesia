@@ -2,7 +2,7 @@
 
 //! Coordinate reference systems.
 //!
-//! A [`Crs`] carries exactly the facts whose absence would permit a
+//! A [`Crs`] carries exactly the facts whose absence would allow a
 //! silently wrong answer, namely the authority-qualified identity, the
 //! kind and its datum, per-axis order, direction, and unit, and the
 //! optional area-of-use extent. Peripheral vocabulary (names, aliases,
@@ -230,6 +230,16 @@ pub struct Crs {
     id: ObjectId,
     definition: CrsDefinition,
     extent: Option<Extent>,
+    /// The registry status of the record this CRS came from; every path
+    /// that is not the loader's builds current objects.
+    status: crate::catalog::entry::Status,
+    /// The record's name, for the deprecation line; None outside the
+    /// loader, which renders the identity alone.
+    record_name: Option<&'static str>,
+    /// The identity of the catalog the CRS came from; None outside the
+    /// loader, so core-only explanations keep their existing catalog
+    /// version line.
+    pub(crate) catalog: Option<&'static crate::catalog::CatalogIdentity>,
 }
 
 impl Crs {
@@ -259,7 +269,36 @@ impl Crs {
             id,
             definition,
             extent,
+            status: crate::catalog::entry::Status::Current,
+            record_name: None,
+            catalog: None,
         }
+    }
+
+    /// Attaches the loader's record context: the record's status, its
+    /// name, and the catalog it came from.
+    pub(crate) fn with_record_context(
+        mut self,
+        status: crate::catalog::entry::Status,
+        record_name: Option<&'static str>,
+        catalog: Option<&'static crate::catalog::CatalogIdentity>,
+    ) -> Self {
+        self.status = status;
+        self.record_name = record_name;
+        self.catalog = catalog;
+        self
+    }
+
+    /// The registry status of the record this CRS came from; current for
+    /// every CRS not built by a catalog lookup.
+    #[must_use]
+    pub fn status(&self) -> crate::catalog::entry::Status {
+        self.status
+    }
+
+    /// The record's name, where the loader set one.
+    pub(crate) fn record_name(&self) -> Option<&'static str> {
+        self.record_name
     }
 
     /// Starts building a geographic CRS.
@@ -365,8 +404,11 @@ pub struct CrsBuilder {
 
 impl CrsBuilder {
     /// Records the CRS's area-of-use extent.
+    // Not `const`: the multi-box extent kind carries owned storage, so
+    // assigning over the slot evaluates a destructor, which stable
+    // `const` evaluation refuses.
     #[must_use]
-    pub const fn extent(mut self, extent: Extent) -> Self {
+    pub fn extent(mut self, extent: Extent) -> Self {
         self.extent = Some(extent);
         self
     }
@@ -390,6 +432,9 @@ impl CrsBuilder {
             id: self.id,
             definition: self.definition,
             extent: self.extent,
+            status: crate::catalog::entry::Status::Current,
+            record_name: None,
+            catalog: None,
         })
     }
 }

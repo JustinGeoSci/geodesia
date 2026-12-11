@@ -1,11 +1,12 @@
 [package]
 name = "geodesia"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
-description = "Coordinate reference systems and coordinate operations with characterized accuracy, typed refusals, and identical results on every platform."
+description = "Coordinate reference systems and coordinate operations."
 repository = "https://github.com/JustinGeoSci/geodesia"
+documentation = "https://docs.rs/geodesia"
 readme = "README.md"
 keywords = ["crs", "projection", "geodesy", "gis", "coordinate"]
 categories = ["science::geo", "mathematics", "no-std"]
@@ -17,6 +18,7 @@ include = [
     "tests/reference/**",
     "tests/methods/**",
     "tests/pipelines/**",
+    "tests/catalog/**",
     "README.md",
     "CHANGELOG.md",
     "LICENSE-MIT",
@@ -32,6 +34,10 @@ autobenches = false
 [lib]
 name = "geodesia"
 path = "src/lib.rs"
+
+[[test]]
+name = "catalog"
+path = "tests/catalog/main.rs"
 
 [[test]]
 name = "methods"

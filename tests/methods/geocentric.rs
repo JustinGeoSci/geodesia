@@ -446,7 +446,7 @@ fn geocentric_explanation_names_the_method_identity() {
 }
 
 // ===========================================================================
-// The angle domain and the magnitude domain (D62)
+// The angle domain and the magnitude domain
 // ===========================================================================
 
 #[test]

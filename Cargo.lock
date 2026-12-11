@@ -10,7 +10,7 @@ checksum = "8b8e097a7ce93259f36266962ace36add833eb185175a6720017646f5093d30f"
 
 [[package]]
 name = "geodesia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "elementa",
 ]

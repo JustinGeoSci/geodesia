@@ -37,11 +37,23 @@ macro_rules! catalog_entry {
 // child modules (`core`, the tests) by textual scope.
 
 pub mod core;
+pub mod entry;
+pub(crate) mod loader;
+pub mod record;
+pub mod source;
+pub mod validate;
+
+pub use entry::{Entry, Status};
+pub use source::{Catalog, CatalogIdentity, Catalogs, Completeness, LookupError, RecordCatalog};
+pub use validate::{RecordError, RecordKind};
+
+use alloc::boxed::Box;
 
 use crate::authority::{ObjectId, compare_identities};
 use crate::crs::Crs;
 use crate::datum::GeodeticDatum;
 use crate::ellipsoid::Ellipsoid;
+use crate::method::Step;
 use crate::prime_meridian::PrimeMeridian;
 use crate::unit::Unit;
 
@@ -153,6 +165,87 @@ impl CatalogData {
     pub fn crs(&self, id: &ObjectId) -> Option<&Crs> {
         find(self.crss, id, Crs::id)
     }
+}
+
+// ===========================================================================
+// The core catalog through the trait
+// ===========================================================================
+
+impl Catalog for CatalogData {
+    fn identity(&self) -> &'static CatalogIdentity {
+        &core::CORE_IDENTITY
+    }
+
+    fn unit(&self, id: &ObjectId) -> Result<Entry<Unit>, LookupError> {
+        core_entry(self.units, id, Unit::id, &core::UNIT_NAMES)
+    }
+
+    fn ellipsoid(&self, id: &ObjectId) -> Result<Entry<Ellipsoid>, LookupError> {
+        core_entry(self.ellipsoids, id, Ellipsoid::id, &core::ELLIPSOID_NAMES)
+    }
+
+    fn prime_meridian(&self, id: &ObjectId) -> Result<Entry<PrimeMeridian>, LookupError> {
+        core_entry(
+            self.prime_meridians,
+            id,
+            PrimeMeridian::id,
+            &core::PRIME_MERIDIAN_NAMES,
+        )
+    }
+
+    fn datum(&self, id: &ObjectId) -> Result<Entry<GeodeticDatum>, LookupError> {
+        core_entry(self.datums, id, GeodeticDatum::id, &core::DATUM_NAMES)
+    }
+
+    fn crs(&self, id: &ObjectId) -> Result<Entry<Crs>, LookupError> {
+        core_entry(self.crss, id, Crs::id, &core::CRS_NAMES)
+    }
+
+    fn transformation(&self, id: &ObjectId) -> Result<Entry<Step>, LookupError> {
+        // The core catalog's one transformation entry.
+        if *id == ObjectId::epsg(1238) {
+            return Ok(Entry::new(
+                core::wgs72_to_wgs84(),
+                Status::Current,
+                core::WGS72_TO_WGS84_NAME,
+                &core::CORE_IDENTITY,
+                &[],
+            ));
+        }
+        Err(LookupError::NotFound { id: id.clone() })
+    }
+
+    fn crs_ids(&self) -> Box<dyn Iterator<Item = ObjectId> + '_> {
+        Box::new(self.crss.iter().map(|crs| crs.id().clone()))
+    }
+
+    fn transformation_ids(&self) -> Box<dyn Iterator<Item = ObjectId> + '_> {
+        // `::core` in full: the sibling module `catalog::core` shadows
+        // the bare `core::` path inside this module.
+        Box::new(::core::iter::once(ObjectId::epsg(1238)))
+    }
+}
+
+/// A core-catalog entry: the object cloned out of its table, current by
+/// construction (the core's entries version with the crate), named from
+/// the name table that sits beside the entries.
+fn core_entry<T: Clone>(
+    table: &[T],
+    id: &ObjectId,
+    id_of: fn(&T) -> &ObjectId,
+    names: &[&'static str],
+) -> Result<Entry<T>, LookupError> {
+    let index = table
+        .iter()
+        .position(|value| id_of(value) == id)
+        .ok_or_else(|| LookupError::NotFound { id: id.clone() })?;
+    Ok(Entry::new(
+        table[index].clone(),
+        Status::Current,
+        names[index],
+        &core::CORE_IDENTITY,
+        &[],
+    ))
 }
 
 /// Binary search under the crate-private identity key; the tables are

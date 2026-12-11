@@ -15,6 +15,7 @@ use crate::method::{Method, PipelineConstructionError};
 mod axis_order;
 pub(crate) mod geocentric;
 mod helmert;
+pub(crate) mod lcc;
 pub(crate) mod mercator;
 mod tm;
 mod unit_convert;
@@ -52,11 +53,10 @@ pub(crate) enum KernelRefusal {
 /// latitude, the isometric (conformal) latitude argument of Guidance Note
 /// 7-2's conformal projections. The Transverse Mercator's Q, its origin
 /// arc, and both Mercator forwards' psi all evaluate exactly this
-/// expression, through exactly this function (D62). The evaluation form
-/// is proven at each caller. The Transverse Mercator header proves it
-/// against the note's conformal-latitude statement, and the Mercator
-/// kernel proves it against the note's logarithmic statement, identity by
-/// identity.
+/// expression, through exactly this function. The evaluation form is proven
+/// at each caller. The Transverse Mercator header proves it against the
+/// note's conformal-latitude statement, and the Mercator kernel proves it
+/// against the note's logarithmic statement, identity by identity.
 ///
 /// # The arguments are the caller's choice of evaluation form
 ///
@@ -100,6 +100,9 @@ pub(crate) fn apply(
             mercator::apply_web_mercator(params, point)
         }
         Method::TransverseMercator(params) => tm::apply_transverse_mercator(params, point),
+        Method::LambertConicConformal2Sp(params) | Method::LambertConicConformal1Sp(params) => {
+            lcc::apply_lambert_conic(params, point)
+        }
     }
 }
 
@@ -115,7 +118,7 @@ pub(crate) fn inverted(method: &Method) -> Result<Method, PipelineConstructionEr
         }
         // Sign reversal is exact for the translations and is their
         // inverse. The 7-parameter inverse is the exact solve of the
-        // forward system (D42), so `reversed()` flips the direction
+        // forward system, so `reversed()` flips the direction
         // flag and keeps the declared forward parameters.
         Method::GeocentricTranslations(params) => Method::GeocentricTranslations(params.reversed()),
         Method::PositionVectorTransformation(params) => {
@@ -131,5 +134,11 @@ pub(crate) fn inverted(method: &Method) -> Result<Method, PipelineConstructionEr
             Method::PopularVisualisationPseudoMercator(params.reversed())
         }
         Method::TransverseMercator(params) => Method::TransverseMercator(params.reversed()),
+        Method::LambertConicConformal2Sp(params) => {
+            Method::LambertConicConformal2Sp(params.reversed())
+        }
+        Method::LambertConicConformal1Sp(params) => {
+            Method::LambertConicConformal1Sp(params.reversed())
+        }
     })
 }

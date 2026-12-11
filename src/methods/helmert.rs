@@ -51,7 +51,7 @@
 //
 // The operation sequence is fixed, deterministic, and non-iterative,
 // and forward-then-inverse reproduces the input to machine precision
-// (the round-trip tests assert this for every variant) (D42).
+// (the round-trip tests assert this for every variant).
 //
 // # Why sign-reversal is not the inverse here
 //

@@ -10,5 +10,6 @@ mod common;
 
 mod geocentric;
 mod helmert;
+mod lambert_conic;
 mod mercator;
 mod transverse_mercator;
